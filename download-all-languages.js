@@ -51,18 +51,11 @@ const LANGUAGES = {
             'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/cross_references/json/rccv.json',
             'https://raw.githubusercontent.com/godlytalias/Bible-Database/master/JSON/Romanian%20RCCV.json'
         ]
-    },
-    'cs': {
-        name: 'Czech',
-        translation: 'BKR',
-        varName: 'bibleDataBKR',
-        fileName: 'bible-data-bkr.js',
-        urls: [
-            'https://raw.githubusercontent.com/thiagobodruk/bible/master/json/cs_bkr.json',
-            'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/cross_references/json/bkr.json',
-            'https://raw.githubusercontent.com/godlytalias/Bible-Database/master/JSON/Czech%20BKR.json'
-        ]
     }
+    // Czech (BKR) is not here. None of the three URLs this list once held
+    // for it ever resolved, which is why bible-data-bkr.js was missing from
+    // the site until December 2026. It is built by download-bkr.js, which
+    // also fixes the book names and checks the text before writing.
 };
 
 function downloadBible(url, langConfig, urlIndex = 0) {

@@ -1,5 +1,4 @@
 // Download Chinese Union Version (CUV) Bible from GitHub
-// Similar approach to download-nabre.js
 
 const fs = require('fs');
 const https = require('https');

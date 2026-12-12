@@ -65,6 +65,7 @@ You can modify the code to fetch Bible text from an API in real-time instead of 
 - `styles.css` - Styling and layout
 - `app.js` - RSVP reading logic and controls
 - `bible-data.js` - Bible text data (KJV - complete with all 66 books)
+- `bible-data-bkr.js` - Czech Bible kralická 1613, built by `download-bkr.js`
 - `fetch-bible.js` - Script to fetch complete Bible text from API
 - `download-bible-alt.js` - Script to download complete Bible from GitHub
 - `verify-bible-version.js` - Script to verify Bible version accuracy
@@ -94,3 +95,4 @@ Works in all modern browsers (Chrome, Firefox, Safari, Edge).
 - Comprehension may decrease at higher speeds (900 WPM)
 - The red focal point helps maintain focus and reduces eye strain
 - All Bible text should be in the public domain (KJV is recommended)
+- The NABRE was on the site until December 2026 and was removed because it is copyrighted. Check a version's copyright before adding it.

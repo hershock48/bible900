@@ -19,16 +19,6 @@ const VERSION_SIGNATURES = {
         'Genesis': { '1': { '1': 'In the beginning God created the heavens and the earth.' } },
         'John': { '3': { '16': 'For God so loved the world that he gave his one and only Son' } },
         'Psalms': { '23': { '1': 'The LORD is my shepherd, I lack nothing.' } }
-    },
-    'NAB': {
-        'Genesis': { '1': { '1': 'In the beginning, when God created the heavens and the earth' } },
-        'John': { '3': { '16': 'For God so loved the world that he gave his only Son' } },
-        'Psalms': { '23': { '1': 'The LORD is my shepherd' } }
-    },
-    'NABRE': {
-        'Genesis': { '1': { '1': 'In the beginning, when God created the heavens and the earth' } },
-        'John': { '3': { '16': 'For God so loved the world that he gave his only Son' } },
-        'Psalms': { '23': { '1': 'The LORD is my shepherd' } }
     }
 };
 
@@ -154,8 +144,7 @@ function verifyBibleVersion(filePath, expectedVersion, varName = 'bibleData') {
 
 // Check Bible versions
 const versionsToCheck = [
-    { file: './bible-data.js', version: 'KJV', varName: 'bibleData' },
-    { file: './bible-data-nab.js', version: 'NABRE', varName: 'bibleDataNAB' }
+    { file: './bible-data.js', version: 'KJV', varName: 'bibleData' }
 ];
 
 let allValid = true;

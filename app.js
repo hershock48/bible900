@@ -170,9 +170,9 @@ class BibleSpeedReader {
             
             // Special message for Chinese - API doesn't support it
             if (language === 'zh') {
-                alert(`Chinese Bible data is not available yet.\n\nThe bible-api.com service doesn't support Chinese Union Version (CUV).\n\nWe're working on finding an alternative source.\n\nPlease use English (KJV or NABRE) for now.`);
+                alert(`Chinese Bible data is not available yet.\n\nThe bible-api.com service doesn't support Chinese Union Version (CUV).\n\nWe're working on finding an alternative source.\n\nPlease use English (KJV) for now.`);
             } else {
-                alert(`Bible data for ${languageNames[language] || language} is not yet available. Please use English (KJV or NABRE) for now.`);
+                alert(`Bible data for ${languageNames[language] || language} is not yet available. Please use English (KJV) for now.`);
             }
             
             // Reset to English
@@ -190,14 +190,14 @@ class BibleSpeedReader {
         this.versionSelect.innerHTML = '';
         
         // Define available versions per language.
-        // The first available entry in each list is the default. English
-        // opens on the KJV because it is public domain. The NABRE is
-        // copyrighted (Confraternity of Christian Doctrine), so it stays a
-        // choice the reader makes and is never the version the site opens on.
+        // The first available entry in each list is the default.
+        // The NABRE was offered here until December 2026 and was taken off
+        // the site because it is copyrighted (Confraternity of Christian
+        // Doctrine). Do not add it back, or any other version, without
+        // checking that the text is public domain or licensed.
         const languageVersions = {
             'en': [
                 { value: 'KJV', text: 'KJV (King James Version)', available: typeof bibleData !== 'undefined' },
-                { value: 'NABRE', text: 'NABRE (New American Bible Revised Edition)', available: typeof bibleDataNAB !== 'undefined' },
                 { value: 'ASV', text: 'ASV (American Standard Version)', available: typeof bibleDataASV !== 'undefined' },
                 { value: 'WEB', text: 'WEB (World English Bible)', available: typeof bibleDataWEB !== 'undefined' },
                 { value: 'ESV', text: 'ESV (English Standard Version)', available: typeof bibleDataESV !== 'undefined', disabled: true }
@@ -248,14 +248,7 @@ class BibleSpeedReader {
         
         // Load the appropriate Bible version data based on language and version
         if (language === 'en') {
-            if (version === 'NABRE') {
-                if (typeof bibleDataNAB !== 'undefined') {
-                    this.bibleData = bibleDataNAB;
-                } else {
-                    console.error('NABRE Bible data not loaded!');
-                    this.bibleData = {};
-                }
-            } else if (version === 'KJV') {
+            if (version === 'KJV') {
                 if (typeof bibleData !== 'undefined') {
                     this.bibleData = bibleData;
                 } else {
@@ -1224,12 +1217,41 @@ class BibleSpeedReader {
         }
     }
     
+    // A reader who left off in the NABRE comes back to a site that no longer
+    // has it. Their place moves to the start of the same chapter in the
+    // version now loaded (the KJV). The NABRE wrote book names without
+    // spaces ("1Samuel") and called one book "SongofSongs". Seven of its
+    // books are not in the KJV at all (Tobit, Judith, 1 and 2 Maccabees,
+    // Wisdom, Sirach, Baruch) and a few chapters do not line up (Joel 4,
+    // Daniel 13 and 14); for those the saved place is dropped, so Continue
+    // Reading does not offer a chapter that would fail to open.
+    // Runs once per reader: the moved position is saved with the new version.
+    moveRetiredPosition(position) {
+        const squash = name => String(name).toLowerCase().replace(/\s+/g, '');
+        const renamed = { songofsongs: 'songofsolomon' };
+        const wanted = renamed[squash(position.book)] || squash(position.book);
+        const book = Object.keys(this.bibleData).find(name => squash(name) === wanted);
+
+        if (!book || !this.bibleData[book][position.chapter]) {
+            localStorage.removeItem('bibleReader_lastPosition');
+            return null;
+        }
+
+        const moved = { ...position, book, wordIndex: 0, version: this.currentVersion };
+        localStorage.setItem('bibleReader_lastPosition', JSON.stringify(moved));
+        return moved;
+    }
+
     // Load last reading position
     loadLastPosition() {
         try {
             const saved = localStorage.getItem('bibleReader_lastPosition');
             if (saved) {
-                const lastPosition = JSON.parse(saved);
+                let lastPosition = JSON.parse(saved);
+                if (lastPosition.version === 'NABRE') {
+                    lastPosition = this.moveRetiredPosition(lastPosition);
+                    if (!lastPosition) return;
+                }
                 // Only show continue button if position is recent (within 30 days)
                 const daysSince = (Date.now() - lastPosition.timestamp) / (1000 * 60 * 60 * 24);
                 if (daysSince < 30) {
@@ -1262,10 +1284,9 @@ class BibleSpeedReader {
             if (saved) {
                 const lastPosition = JSON.parse(saved);
                 // A saved position belongs to the version it was read in.
-                // Versions differ in book names and word counts (the NABRE
-                // has Tobit and SongofSongs, the KJV does not), so a reader
-                // who left off in the NABRE before the default became the
-                // KJV resumes in the NABRE, not at the same word in the KJV.
+                // Versions differ in word counts, so the same word index
+                // lands somewhere else in another version. If the saved
+                // version is in the list, resume in it.
                 if (lastPosition.version && this.versionSelect && this.versionSelect.value !== lastPosition.version) {
                     const savedOption = Array.from(this.versionSelect.options)
                         .find(option => option.value === lastPosition.version && !option.disabled);
