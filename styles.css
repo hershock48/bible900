@@ -572,6 +572,84 @@ body.dark-mode .control-group-inline label {
     box-shadow: 0 2px 8px rgba(102, 126, 234, 0.3);
 }
 
+/* The Be A Number ask. A solid card with dark text, like .controls, because
+   white text on the page gradient measures 3.66 at its light end. The button
+   is the solid dark end of the brand gradient (#764ba2, 6.36 against white)
+   for the same reason: the gradient .btn-primary uses starts at 3.66. */
+.ban-ask {
+    background: white;
+    border-radius: 16px;
+    padding: 24px 35px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.12);
+    border: 1px solid rgba(102, 126, 234, 0.1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    color: #333;
+    font-size: 0.95rem;
+    line-height: 1.5;
+}
+
+/* display: flex above would otherwise beat the hidden attribute. */
+.ban-ask[hidden] {
+    display: none;
+}
+
+.ban-ask-text {
+    max-width: 720px;
+}
+
+.ban-ask-count {
+    font-weight: 700;
+    margin-bottom: 4px;
+}
+
+.ban-ask-btn {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 48px;
+    padding: 12px 24px;
+    border-radius: 8px;
+    background: #764ba2;
+    color: white;
+    font-size: 1rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 0.3s;
+}
+
+.ban-ask-btn:hover {
+    background: #5f3a86;
+}
+
+.ban-ask-btn:focus-visible {
+    outline: 3px solid #333;
+    outline-offset: 3px;
+}
+
+body.dark-mode .ban-ask {
+    background: #2d2d44;
+    border-color: rgba(102, 126, 234, 0.2);
+    color: #e0e0e0;
+}
+
+body.dark-mode .ban-ask-btn:focus-visible {
+    outline-color: #e0e0e0;
+}
+
+@media (max-width: 768px) {
+    .ban-ask {
+        flex-direction: column;
+        align-items: stretch;
+        padding: 15px;
+        gap: 14px;
+        border-radius: 12px;
+    }
+}
+
 .attribution {
     text-align: center;
     margin-top: 40px;

@@ -125,8 +125,8 @@
             <div class="control-group">
                 <label for="version-select">Version:</label>
                 <select id="version-select">
-                    <option value="NABRE" selected>NABRE (New American Bible Revised Edition)</option>
-                    <option value="KJV">KJV (King James Version)</option>
+                    <option value="KJV" selected>KJV (King James Version)</option>
+                    <option value="NABRE">NABRE (New American Bible Revised Edition)</option>
                     <option value="ASV">ASV (American Standard Version)</option>
                     <option value="WEB">WEB (World English Bible)</option>
                     <option value="ESV" disabled>ESV (English Standard Version) - Coming Soon</option>
@@ -227,8 +227,22 @@
                 </div>
             </div>
         </div>
+
+        <!-- The Be A Number ask. It stays hidden until the reader has
+             finished a chapter, and it hides again while words are on
+             screen, because a speed reader only works on a still page.
+             updateAsk() in app.js owns the hidden attribute and the count.
+             The link keeps its referrer and carries utm_source so Be A
+             Number can see what this page sends. -->
+        <aside class="ban-ask" id="ban-ask" aria-label="About Be A Number" hidden>
+            <div class="ban-ask-text">
+                <p class="ban-ask-count" id="ban-ask-count"></p>
+                <p>This reader is free. It comes from Be A Number, a nonprofit that supports a school campus in Northern Uganda. Every Be A Number shirt has a number on the back, and that number belongs to a kid there.</p>
+            </div>
+            <a class="ban-ask-btn" href="https://www.beanumber.org/shirts?utm_source=bible900" target="_blank" rel="noopener">Get a Number</a>
+        </aside>
     </div>
-    
+
     <footer class="attribution">
         <p>Brought to you by <a href="https://www.beanumber.org" target="_blank" rel="noopener noreferrer">Be A Number, International</a></p>
     </footer>

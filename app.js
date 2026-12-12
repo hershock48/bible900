@@ -8,7 +8,7 @@ class BibleSpeedReader {
         this.currentSpeed = 300;
         this.currentBook = null;
         this.currentChapter = null;
-        this.currentVersion = 'NABRE';
+        this.currentVersion = 'KJV';
         this.currentLanguage = 'en';
         this.allBooks = [];
         this.bibleData = {}; // Will hold the current version's data
@@ -107,7 +107,9 @@ class BibleSpeedReader {
         this.searchResults = document.getElementById('search-results');
         this.readingPlanSelect = document.getElementById('reading-plan-select');
         this.readingPlanGroup = document.getElementById('reading-plan-group');
-        
+        this.banAsk = document.getElementById('ban-ask');
+        this.banAskCount = document.getElementById('ban-ask-count');
+
         // Initially disable start button
         this.startBtn.disabled = true;
         
@@ -187,11 +189,15 @@ class BibleSpeedReader {
         // Clear existing options
         this.versionSelect.innerHTML = '';
         
-        // Define available versions per language
+        // Define available versions per language.
+        // The first available entry in each list is the default. English
+        // opens on the KJV because it is public domain. The NABRE is
+        // copyrighted (Confraternity of Christian Doctrine), so it stays a
+        // choice the reader makes and is never the version the site opens on.
         const languageVersions = {
             'en': [
-                { value: 'NABRE', text: 'NABRE (New American Bible Revised Edition)', available: typeof bibleDataNAB !== 'undefined' },
                 { value: 'KJV', text: 'KJV (King James Version)', available: typeof bibleData !== 'undefined' },
+                { value: 'NABRE', text: 'NABRE (New American Bible Revised Edition)', available: typeof bibleDataNAB !== 'undefined' },
                 { value: 'ASV', text: 'ASV (American Standard Version)', available: typeof bibleDataASV !== 'undefined' },
                 { value: 'WEB', text: 'WEB (World English Bible)', available: typeof bibleDataWEB !== 'undefined' },
                 { value: 'ESV', text: 'ESV (English Standard Version)', available: typeof bibleDataESV !== 'undefined', disabled: true }
@@ -236,7 +242,7 @@ class BibleSpeedReader {
     
     loadBibleVersion() {
         const language = this.languageSelect ? this.languageSelect.value : 'en';
-        const version = this.versionSelect ? this.versionSelect.value : 'NABRE';
+        const version = this.versionSelect ? this.versionSelect.value : 'KJV';
         this.currentVersion = version;
         this.currentLanguage = language;
         
@@ -931,10 +937,10 @@ class BibleSpeedReader {
         
         // Check if current chapter is finished
         if (this.currentIndex >= this.currentWords.length) {
-            // Mark chapter as counted
-            this.chapterCounted = true;
-            
-            // Final update statistics
+            // Final update statistics. updateStatistics() counts the chapter
+            // and sets chapterCounted itself. This block used to set the flag
+            // first, so the count was skipped and "chapters completed" stayed
+            // at 0 for every reader.
             this.updateStatistics(true);
             
             // Celebrate chapter completion
@@ -1185,6 +1191,24 @@ class BibleSpeedReader {
         }, 2000);
     }
     
+    // The Be A Number ask (the card under the controls in index.html).
+    // Shown once the reader has finished at least one chapter in this
+    // browser, and never while the reader is open: chapters roll into the
+    // next one after 1.5 seconds, so there is no still moment between them
+    // to put a button in. The card is waiting when they press Stop, and on
+    // their next visit.
+    updateAsk() {
+        if (!this.banAsk) return;
+
+        const chapters = this.stats.chaptersCompleted || 0;
+        const readerOpen = this.readerContainer && this.readerContainer.classList.contains('active');
+
+        if (this.banAskCount) {
+            this.banAskCount.textContent = `You have read ${chapters.toLocaleString()} ${chapters === 1 ? 'chapter' : 'chapters'} here.`;
+        }
+        this.banAsk.hidden = chapters < 1 || readerOpen;
+    }
+
     // Save last reading position
     saveLastPosition() {
         if (this.currentBook && this.currentChapter && this.currentIndex > 0) {
@@ -1237,9 +1261,28 @@ class BibleSpeedReader {
             const saved = localStorage.getItem('bibleReader_lastPosition');
             if (saved) {
                 const lastPosition = JSON.parse(saved);
+                // A saved position belongs to the version it was read in.
+                // Versions differ in book names and word counts (the NABRE
+                // has Tobit and SongofSongs, the KJV does not), so a reader
+                // who left off in the NABRE before the default became the
+                // KJV resumes in the NABRE, not at the same word in the KJV.
+                if (lastPosition.version && this.versionSelect && this.versionSelect.value !== lastPosition.version) {
+                    const savedOption = Array.from(this.versionSelect.options)
+                        .find(option => option.value === lastPosition.version && !option.disabled);
+                    if (savedOption) {
+                        this.versionSelect.value = lastPosition.version;
+                        this.loadBibleVersion();
+                        this.populateBooks();
+                    }
+                }
                 this.bookSelect.value = lastPosition.book;
                 this.onBookChange();
                 this.chapterSelect.value = lastPosition.chapter;
+                // startReading(true) leaves these alone, and without them a
+                // resumed chapter shows no location, saves no position and
+                // ends with "Reading complete" in place of the next chapter.
+                this.currentBook = lastPosition.book;
+                this.currentChapter = lastPosition.chapter;
                 this.currentIndex = parseInt(lastPosition.wordIndex) || 0;
                 if (lastPosition.speed) {
                     this.speedSelect.value = lastPosition.speed;
@@ -1347,6 +1390,11 @@ class BibleSpeedReader {
         
         this.statsDisplay.textContent = `📊 ${wordsFormatted} words read • ${timeStr} total time • ${this.stats.chaptersCompleted} chapters completed`;
         this.statsBar.style.display = 'block';
+
+        // Every path that changes the chapter count or opens and closes the
+        // reader ends here (load, start, chapter complete, stop), so the ask
+        // follows from this one call.
+        this.updateAsk();
     }
     
     // Search functionality
