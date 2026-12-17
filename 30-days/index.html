@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Read the whole Bible in 30 days | Bible900</title>
+    <meta name="description" content="Half an hour a day at 900 words a minute, one word at a time. See what your days would look like, then put your name down for the plan.">
+    <link rel="canonical" href="https://www.bible900.com/30-days">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Bible900">
+    <meta property="og:url" content="https://www.bible900.com/30-days">
+    <meta property="og:title" content="Read the whole Bible in 30 days">
+    <meta property="og:description" content="Half an hour a day at 900 words a minute, one word at a time.">
+    <meta property="og:image" content="https://www.bible900.com/30-days/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="The whole Bible in 30 days, on Bible900">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="theme-color" content="#15131c">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&display=swap">
+    <!-- Absolute paths: the page is served at /30-days with no trailing slash,
+         so a relative path would resolve against the site root. -->
+    <link rel="stylesheet" href="/30-days/plan.css">
+</head>
+<body>
+    <header class="bar">
+        <a class="brand" href="/">Bible900</a>
+        <a class="bar-link" href="/">Open the free reader</a>
+    </header>
+
+    <main>
+        <section class="hero">
+            <h1>The whole Bible in 30&nbsp;days.</h1>
+            <p class="lede">It comes to half an hour a day at 900 words a minute. The words come to you one at a time, so your eyes stay still and you keep the pace.</p>
+
+            <div class="frame" role="img" aria-label="A sample of the reader showing Genesis 1 one word at a time">
+                <p class="word" id="word" aria-hidden="true"><span class="before">be</span><span class="pivot">g</span><span class="after">inning</span></p>
+            </div>
+
+            <div class="dials">
+                <div class="dial">
+                    <label for="speed">Reading speed <output id="speed-out" for="speed">900 words a minute</output></label>
+                    <input type="range" id="speed" min="300" max="900" step="50" value="900">
+                </div>
+                <fieldset class="dial">
+                    <legend>Finish in</legend>
+                    <div class="lengths">
+                        <label><input type="radio" name="length" value="30" checked><span>30 days</span></label>
+                        <label><input type="radio" name="length" value="60"><span>60 days</span></label>
+                        <label><input type="radio" name="length" value="90"><span>90 days</span></label>
+                    </div>
+                </fieldset>
+                <button type="button" class="quiet" id="play">Play</button>
+            </div>
+
+            <p class="sum"><strong id="minutes">31 minutes a day</strong> <span id="sum-rest">for 30 days, Genesis to Revelation.</span></p>
+            <p class="fine">900 is fast. You will follow the story and miss some detail, so slow it down whenever you want to.</p>
+        </section>
+
+        <section class="join" id="join" aria-labelledby="join-title">
+            <div class="join-copy">
+                <h2 id="join-title">Want the plan?</h2>
+                <p>It will cost $10, once. Each morning you get that day's reading, set to your speed. It remembers your place on your phone and your computer, reminds you if you miss a day, and keeps a record of every book you finish.</p>
+                <p><strong>It isn't open yet.</strong> We will build it if enough people want it. Leave your email and you will hear from us when it opens. You pay nothing today.</p>
+            </div>
+            <form id="join-form" action="/api/plan-signup" method="post" novalidate>
+                <label for="email">Email address</label>
+                <input type="email" id="email" name="email" autocomplete="email" inputmode="email" required maxlength="254" aria-describedby="join-note join-status">
+                <input type="hidden" name="days" id="f-days" value="30">
+                <input type="hidden" name="speed" id="f-speed" value="900">
+                <!-- People never see this field. Form-filling bots do, and the
+                     sign-up route drops anything that fills it in. -->
+                <div class="trap" aria-hidden="true"><label for="website">Website</label><input type="text" id="website" name="website" tabindex="-1" autocomplete="off"></div>
+                <button type="submit" class="go" id="go">Tell me when it opens</button>
+                <p class="note" id="join-note">We use your address for news about this plan and nothing else.</p>
+                <p class="status" id="join-status" role="status"></p>
+            </form>
+        </section>
+
+        <section class="days" aria-labelledby="days-title">
+            <h2 id="days-title">Your first week</h2>
+            <ol id="week"></ol>
+            <details>
+                <summary id="all-label">See all 30 days</summary>
+                <ol id="rest" start="8"></ol>
+            </details>
+        </section>
+    </main>
+
+    <footer>
+        <p>King James Version, all 66 books. The <a href="/">reader</a> is free and stays free.</p>
+        <p>Built by <a href="https://www.glazedweb.com">Glazed Web</a>. Questions: <a href="mailto:kevin@glazedweb.com">kevin@glazedweb.com</a></p>
+    </footer>
+
+    <script src="/30-days/chapters.js"></script>
+    <script src="/30-days/plan.js"></script>
+</body>
+</html>

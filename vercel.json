@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/api/plan-signup", "destination": "https://www.glazedweb.com/api/plan-signup" }
+  ]
+}
