@@ -105,6 +105,43 @@ function pivotOf(word) {
     const into = core <= 1 ? 0 : core <= 5 ? 1 : core <= 9 ? 2 : core <= 13 ? 3 : 4;
     return { chars, at: Math.min(chars.length - 1, leadLength + into) };
 }
+// ---- Reading plans ----------------------------------------------------------
+// A plan is a run of days, and each day is a list of chapters. Until December
+// 2026 a "plan" only chose the chapter the lists opened on. New Testament in
+// 30 Days opened one chapter a day when it takes about nine, nothing was
+// remembered from one day to the next, and the day came from the calendar, so
+// Bible in a Year began at Genesis 1 only for a reader who started on
+// 1 January.
+//
+// Each plan has one or more tracks. A track is a run of books, named by their
+// place in the 66 because their names are translated in some Bibles, and it
+// is shared out over the plan's days by length (see scheduleOf). A day's
+// reading is that day's share of each track in turn. Psalms and Proverbs has
+// two tracks so that every day has some of both.
+const PLANS = {
+    'bible-in-year': { name: 'Bible in a Year', days: 365, tracks: [[0, 66]] },
+    'nt-in-30': { name: 'New Testament in 30 Days', days: 30, tracks: [[39, 66]] },
+    'psalms-proverbs-month': { name: 'Psalms and Proverbs in a Month', days: 31, tracks: [[18, 19], [19, 20]] }
+};
+
+// A date as "2026-12-23", in the reader's own time zone.
+function dayKey(date) {
+    const two = n => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+}
+
+// Whole days from one such date to another. Counted in UTC from the year,
+// month and day, so the 23-hour and 25-hour days at a clock change still
+// count as one each.
+function daysBetween(fromKey, toKey) {
+    const utc = key => {
+        const [year, month, day] = String(key).split('-').map(Number);
+        return Date.UTC(year, month - 1, day);
+    };
+    const days = Math.round((utc(toKey) - utc(fromKey)) / 86400000);
+    return Number.isFinite(days) ? days : 0;
+}
+
 class BibleSpeedReader {
     constructor() {
         this.currentWords = [];
@@ -118,6 +155,12 @@ class BibleSpeedReader {
         this.weights = []; // how long each word stays up (see weightOf)
         this.weightScale = 1;
         this.stops = [0]; // where "back a sentence" can land
+        this.planState = { active: null, plans: {} }; // what is saved about plans (see loadPlans)
+        this.planDay = null; // the plan day the Start button will open, or null for a chapter picked by hand
+        this.planRun = null; // { id, day, index, items } while the reader is open on a plan day
+        this.schedules = {}; // plan id -> its days, worked out once (see scheduleOf)
+        this.chapterWords = {}; // "KJV|Mark|3" -> words in that chapter, for the minutes on the Start note
+        this.today = () => new Date(); // the tests swap this to move the date
         this.openedAt = 0; // when the reader last opened and closed, to
         this.closedAt = 0; // drop the second tap of a double tap
         this.currentSpeed = 300;
@@ -151,6 +194,7 @@ class BibleSpeedReader {
         this.setMobileDefaults();
 
         // Last, because it fills in the book, chapter and Start button.
+        this.loadPlans();
         this.loadLastPosition();
     }
     
@@ -223,7 +267,19 @@ class BibleSpeedReader {
         this.searchInput = document.getElementById('search-input');
         this.searchBtn = document.getElementById('search-btn');
         this.searchResults = document.getElementById('search-results');
-        this.readingPlanSelect = document.getElementById('reading-plan-select');
+        this.planNotice = document.getElementById('plan-notice');
+        this.planBlock = document.getElementById('plan-block');
+        this.planName = document.getElementById('plan-name');
+        this.planBar = document.getElementById('plan-bar');
+        this.planStatus = document.getElementById('plan-status');
+        this.planBack = document.getElementById('plan-back');
+        this.planDays = document.getElementById('plan-days');
+        this.planDaysSummary = document.getElementById('plan-days-summary');
+        this.planDayList = document.getElementById('plan-day-list');
+        this.planRestart = document.getElementById('plan-restart');
+        this.planLeave = document.getElementById('plan-leave');
+        this.planPicker = document.getElementById('plans');
+        this.planChoices = document.getElementById('plan-choices');
         this.banAsk = document.getElementById('ban-ask');
         this.banAskCount = document.getElementById('ban-ask-count');
 
@@ -449,8 +505,11 @@ class BibleSpeedReader {
     attachEventListeners() {
         this.languageSelect.addEventListener('change', () => this.onLanguageChange());
         this.versionSelect.addEventListener('change', () => this.onVersionChange());
-        this.bookSelect.addEventListener('change', () => this.onBookChange());
-        this.chapterSelect.addEventListener('change', () => this.onChapterChange());
+        // A book or chapter picked by hand is the reader's own choice. The
+        // Start button stops pointing at the plan's day until they press
+        // Stop or "Back to Day 4".
+        this.bookSelect.addEventListener('change', () => { this.leavePlanDay(); this.onBookChange(); });
+        this.chapterSelect.addEventListener('change', () => { this.leavePlanDay(); this.onChapterChange(); });
         this.speedSelect.addEventListener('change', () => this.onSpeedChange());
         if (this.speedSelectReading) {
             this.speedSelectReading.addEventListener('change', () => {
@@ -513,9 +572,7 @@ class BibleSpeedReader {
             this.searchResults.addEventListener('click', open);
             this.searchResults.addEventListener('keydown', open);
         }
-        if (this.readingPlanSelect) {
-            this.readingPlanSelect.addEventListener('change', () => this.onReadingPlanChange());
-        }
+        this.attachPlanListeners();
     }
     
     // The size goes on as a custom property, and styles.css works the real
@@ -669,6 +726,7 @@ class BibleSpeedReader {
             // If paused, it will use the new speed when resumed
         }
         this.updateStartButton();
+        this.renderPlanChoices();
     }
     
     // Fills the chapter list for the chosen book and picks its first
@@ -745,39 +803,72 @@ class BibleSpeedReader {
         return { book: saved.book, chapter: saved.chapter, wordIndex, speed: saved.speed, resumes: wordIndex > 0 };
     }
 
-    // Puts the lists on the chapter the reader would want next: their saved
-    // place if they have one in this Bible, or the first chapter of the
-    // first book. Runs on load, after Stop, and when the language or version
-    // changes.
+    // Puts the Start button on what the reader would want next. On a plan
+    // that is the plan's next day. Otherwise it is their saved place if they
+    // have one in this Bible, or the first chapter of the first book. Runs on
+    // load, after Stop, and when the language, version or plan changes.
     selectDefaultChapter() {
-        const place = this.savedPlace();
-        const book = place ? place.book : this.allBooks[0];
-        if (book) {
-            this.bookSelect.value = book;
-            this.onBookChange();
-            if (place) {
-                this.chapterSelect.value = place.chapter;
+        const plan = this.activePlan();
+        const day = plan ? this.nextPlanDay(plan) : -1;
+        if (day >= 0) {
+            this.showPlanDay(day);
+        } else {
+            this.planDay = null;
+            const place = this.savedPlace();
+            const book = place ? place.book : this.allBooks[0];
+            if (book) {
+                this.bookSelect.value = book;
+                this.onBookChange();
+                if (place) {
+                    this.chapterSelect.value = place.chapter;
+                }
             }
+            this.updateStartButton();
         }
-        this.updateStartButton();
+        // Both lists are only drawn while they are open.
+        this.renderPlanDays();
+        this.renderPlanChoices();
     }
 
     // "Continue John 3" when the lists sit on the saved place, "Start John 4"
-    // for any other chapter.
+    // for any other chapter. On a plan day the button names the day ("Start
+    // Day 4"), and the line under it says what the day holds and how long it
+    // takes at the speed chosen.
     updateStartButton() {
         if (!this.startBtn) return;
         const book = this.bookSelect.value;
         const chapter = this.chapterSelect.value;
         const place = this.savedPlace();
         const resuming = !!place && place.resumes && place.book === book && place.chapter === chapter;
+        const about = `${VERSION_NAME[this.currentVersion] || this.currentVersion}, ${this.speedSelect.value} words a minute`;
+        const plan = this.planDay !== null ? this.activePlan() : null;
+        const items = plan ? this.dayItems(plan.id, this.planDay) : [];
 
         this.startBtn.disabled = !(book && chapter);
-        this.startBtn.textContent = book && chapter
-            ? `${resuming ? 'Continue' : 'Start'} ${book} ${chapter}`
-            : 'Start reading';
-        if (this.startNote) {
-            this.startNote.textContent = `${VERSION_NAME[this.currentVersion] || this.currentVersion}, ${this.speedSelect.value} words a minute`;
+        if (plan && items.length && book && chapter) {
+            const index = this.planIndex(plan, this.planDay, items);
+            // "Continue" once a chapter of the day is behind them, or they
+            // are part way into its first.
+            const partWay = resuming && place.wordIndex > 0;
+            const underway = index > 0 || partWay;
+            const left = this.wordsIn(items.slice(index)) - (partWay ? place.wordIndex : 0);
+            const minutes = Math.max(1, Math.round(left / (parseInt(this.speedSelect.value) || 300)));
+            const time = `about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+            this.startBtn.textContent = `${underway ? 'Continue' : 'Start'} Day ${this.planDay + 1}`;
+            if (this.startNote) {
+                this.startNote.textContent = underway
+                    ? `Picks up in ${book} ${chapter}, ${time} left. ${about}.`
+                    : `${this.dayLabel(items)}, ${time}. ${about}.`;
+            }
+        } else {
+            this.startBtn.textContent = book && chapter
+                ? `${resuming ? 'Continue' : 'Start'} ${book} ${chapter}`
+                : 'Start reading';
+            if (this.startNote) {
+                this.startNote.textContent = about;
+            }
         }
+        this.renderPlan();
     }
 
     // The Start button. Opens the chapter in the lists. If that is the saved
@@ -813,6 +904,17 @@ class BibleSpeedReader {
             alreadyRead = Math.min(place.wordIndex, this.currentWords.length - 1);
             this.currentIndex = this.stopAtOrBefore(alreadyRead);
         }
+        // On a plan day the reader follows the day's list of chapters and
+        // stops at the end of it (getNextChapter, finishPlanDay). Which
+        // chapter of the day they are on is saved now and at every chapter
+        // end, so "Continue Day 4" comes back to the right one.
+        const plan = this.planDay !== null ? this.activePlan() : null;
+        const items = plan ? this.dayItems(plan.id, this.planDay) : [];
+        if (plan && items.length) {
+            this.planRun = { id: plan.id, day: this.planDay, index: this.planIndex(plan, this.planDay, items), items };
+            this.savePlanPlace();
+        }
+        this.setPlanNotice('');
         // startReading(true) keeps the book, chapter and word set above.
         this.startReading(true);
         // The words between the sentence start and the saved place were
@@ -1072,6 +1174,12 @@ class BibleSpeedReader {
         if (!this.currentBook || !this.currentChapter) {
             return null;
         }
+        // On a plan day the next chapter is the next on the day's list, which
+        // is not always the next in the Bible (a psalm, then Proverbs), and
+        // after the last one there is none: the day is done.
+        if (this.planRun) {
+            return this.planRun.items[this.planRun.index + 1] || null;
+        }
         return this.chapterAfter(this.currentBook, this.currentChapter);
     }
     
@@ -1079,6 +1187,15 @@ class BibleSpeedReader {
     continueToNextChapter() {
         const next = this.getNextChapter();
         
+        if (this.planRun) {
+            if (!next) {
+                this.finishPlanDay();
+                return;
+            }
+            this.planRun.index += 1;
+            this.savePlanPlace();
+        }
+
         if (!next) {
             // Finished entire Bible (or all available books)
             alert('Reading complete! You have finished all available chapters.');
@@ -1115,7 +1232,7 @@ class BibleSpeedReader {
             // text under the word for the new chapter's.
             this.wordDisplay.textContent = '';
             this.currentLocation.textContent = `${this.currentBook} ${this.currentChapter}`;
-            this.progressText.textContent = `0 / ${this.currentWords.length} words`;
+            this.progressText.textContent = this.progressLine(0);
             this.progressBar.style.width = '0%';
             if (!this.isPlaying) {
                 this.showChapterText();
@@ -1183,7 +1300,7 @@ class BibleSpeedReader {
         this.shownIndex = index;
 
         // Update progress and location
-        this.progressText.textContent = `${index + 1} / ${this.currentWords.length} words`;
+        this.progressText.textContent = this.progressLine(index + 1);
         if (this.currentBook && this.currentChapter) {
             this.currentLocation.textContent = `${this.currentBook} ${this.currentChapter}`;
         }
@@ -1214,8 +1331,13 @@ class BibleSpeedReader {
             // at 0 for every reader.
             this.updateStatistics(true);
             
-            // Celebrate chapter completion
-            this.celebrateChapterCompletion();
+            // The card that pops up: the day's, after the last chapter of a
+            // plan day, and the chapter's every other time.
+            if (this.planRun && !this.getNextChapter()) {
+                this.celebrate(`Day ${this.planRun.day + 1} done`, PLANS[this.planRun.id].name);
+            } else {
+                this.celebrateChapterCompletion();
+            }
             
             // Chapter finished - automatically continue to next chapter
             // The wait is kept in advanceId so Stop can cancel it. Without
@@ -1464,6 +1586,7 @@ class BibleSpeedReader {
         this.verses = [];
         this.weights = [];
         this.stops = [0];
+        this.planRun = null; // the day's place is already saved (savePlanPlace)
         this.currentBook = null;
         this.currentChapter = null;
         this.stats.sessionStartTime = null;
@@ -1509,33 +1632,42 @@ class BibleSpeedReader {
         this.updateStatsDisplay();
     }
     
-    celebrateChapterCompletion() {
-        // Create celebration element
+    // The card that pops up when a chapter, or a day of a plan, is finished.
+    celebrate(text, subtext) {
         const celebration = document.createElement('div');
         celebration.className = 'celebration';
-        celebration.innerHTML = `
-            <div class="celebration-content">
-                <div class="celebration-icon">🎉</div>
-                <div class="celebration-text">Chapter Complete!</div>
-                <div class="celebration-subtext">${this.currentBook} ${this.currentChapter}</div>
-            </div>
-        `;
+        const content = document.createElement('div');
+        content.className = 'celebration-content';
+        [['celebration-icon', '\u{1F389}'], ['celebration-text', text], ['celebration-subtext', subtext]].forEach(([className, words]) => {
+            const line = document.createElement('div');
+            line.className = className;
+            line.textContent = words;
+            content.appendChild(line);
+        });
+        celebration.appendChild(content);
         document.body.appendChild(celebration);
-        
-        // Animate in
-        setTimeout(() => {
-            celebration.classList.add('show');
-        }, 10);
-        
-        // Remove after animation
+
+        // Animate in, then out again two seconds later.
+        setTimeout(() => celebration.classList.add('show'), 10);
         setTimeout(() => {
             celebration.classList.remove('show');
-            setTimeout(() => {
-                document.body.removeChild(celebration);
-            }, 500);
+            setTimeout(() => celebration.remove(), 500);
         }, 2000);
     }
-    
+
+    celebrateChapterCompletion() {
+        this.celebrate('Chapter Complete!', `${this.currentBook} ${this.currentChapter}`);
+    }
+
+    // "16 / 797 words", and on a plan day which chapter of the day this is.
+    progressLine(shown) {
+        const words = `${shown} / ${this.currentWords.length} words`;
+        const run = this.planRun;
+        return run && run.items.length > 1
+            ? `${words} \u00B7 Day ${run.day + 1}, chapter ${run.index + 1} of ${run.items.length}`
+            : words;
+    }
+
     // The Be A Number ask (the card under the controls in index.html).
     // Shown once the reader has finished at least one chapter in this
     // browser, and never while the reader is open: chapters roll into the
@@ -1883,68 +2015,546 @@ class BibleSpeedReader {
         }
     }
     
-    // Reading plans
-    onReadingPlanChange() {
-        const plan = this.readingPlanSelect ? this.readingPlanSelect.value : '';
+    // ---- Reading plans ------------------------------------------------------
+    // The plans themselves are PLANS at the top of this file. What is saved
+    // is which plan is being followed and, for each plan ever started, the
+    // day it began, the days read, and which chapter of a day the reader has
+    // reached:
+    //   { active: 'nt-in-30',
+    //     plans: { 'nt-in-30': { started: '2026-12-23', done: [0, 1], at: { day: 2, index: 3 } } } }
+    // Days count from 0 here and from 1 on screen. Leaving a plan keeps its
+    // days, so it can be picked up again.
+
+    loadPlans() {
+        const raw = store.get('bibleReader_plan');
+        if (raw === null) {
+            // Nothing saved yet, or storage is switched off. Keep what is in
+            // memory, so a plan still works until the page is closed.
+            return;
+        }
+        const state = { active: null, plans: {} };
+        try {
+            const saved = JSON.parse(raw);
+            Object.keys(PLANS).forEach(id => {
+                const from = saved && saved.plans && saved.plans[id];
+                if (!from || typeof from !== 'object') {
+                    return;
+                }
+                const days = PLANS[id].days;
+                const isDay = d => Number.isInteger(d) && d >= 0 && d < days;
+                state.plans[id] = {
+                    started: /^\d{4}-\d{2}-\d{2}$/.test(from.started) ? from.started : dayKey(this.today()),
+                    done: Array.isArray(from.done) ? [...new Set(from.done.filter(isDay))] : [],
+                    at: from.at && isDay(from.at.day) && Number.isInteger(from.at.index) && from.at.index >= 0
+                        ? { day: from.at.day, index: from.at.index }
+                        : null
+                };
+            });
+            if (saved && Object.keys(state.plans).includes(saved.active)) {
+                state.active = saved.active;
+            }
+        } catch (e) {
+            // Unreadable. Start clean; the next change writes over it.
+        }
+        this.planState = state;
+    }
+
+    // Every change to the saved plans goes through here: read what is saved
+    // (another tab may have ticked a day off since this one loaded), change
+    // it, and write it back.
+    changePlans(change) {
+        this.loadPlans();
+        change(this.planState);
+        store.set('bibleReader_plan', JSON.stringify(this.planState));
+    }
+
+    // The plan being followed, as { id, def, progress }, or null.
+    activePlan() {
+        const id = this.planState.active;
+        return Object.keys(PLANS).includes(id) && this.planState.plans[id]
+            ? { id, def: PLANS[id], progress: this.planState.plans[id] }
+            : null;
+    }
+
+    // The days of a plan, each a list of [book's place in the 66, chapter].
+    // Worked out once from the King James text and used for every Bible:
+    // all six here have the same 1,189 chapters, so a day ticked off in one
+    // language is the same day in another.
+    //
+    // A track's chapters are dealt out by length, not by count. Psalm 117
+    // has 33 words and Psalm 119 has 2,423, and a psalm a day would call
+    // those the same size of day. Each day takes chapters until its running
+    // total is as near as it can get to that day's share of the whole, and
+    // always leaves at least one chapter for every day still to come.
+    scheduleOf(id) {
+        if (this.schedules[id]) {
+            return this.schedules[id];
+        }
+        const def = PLANS[id];
+        const source = typeof bibleData !== 'undefined' ? bibleData : this.bibleData;
+        const books = Object.keys(source);
+        const days = Array.from({ length: def.days }, () => []);
+
+        def.tracks.forEach(([from, to]) => {
+            const chapters = [];
+            let total = 0;
+            for (let b = from; b < to; b++) {
+                const book = source[books[b]] || {};
+                Object.keys(book).sort((x, y) => parseInt(x) - parseInt(y)).forEach(chapter => {
+                    const words = Object.values(book[chapter])
+                        .reduce((sum, text) => sum + String(text).trim().split(/\s+/).length, 0);
+                    chapters.push({ b, chapter, words });
+                    total += words;
+                });
+            }
+
+            let next = 0;
+            let sofar = 0;
+            days.forEach((day, d) => {
+                const share = total * (d + 1) / def.days;
+                const keep = def.days - d - 1; // one chapter each for the days after this one
+                let taken = 0;
+                while (next < chapters.length - keep) {
+                    const chapter = chapters[next];
+                    // Past the halfway point of this chapter, the share is
+                    // nearer without it. The last day takes all that is left.
+                    if (taken > 0 && keep > 0 && sofar + chapter.words / 2 > share) {
+                        break;
+                    }
+                    day.push([chapter.b, chapter.chapter]);
+                    sofar += chapter.words;
+                    next += 1;
+                    taken += 1;
+                }
+            });
+        });
+
+        this.schedules[id] = days;
+        return days;
+    }
+
+    // One day's chapters, named as the Bible now loaded names them.
+    dayItems(id, day) {
+        return (this.scheduleOf(id)[day] || [])
+            .map(([b, chapter]) => ({ book: this.allBooks[b], chapter }))
+            .filter(item => item.book && this.bibleData[item.book] && this.bibleData[item.book][item.chapter]);
+    }
+
+    // "Mark 1 to 8", "Matthew 26 to Mark 3", "Psalms 1 to 6 and Proverbs 1".
+    dayLabel(items) {
+        const runs = [];
+        items.forEach(item => {
+            const run = runs[runs.length - 1];
+            const after = run ? this.chapterAfter(run.to.book, run.to.chapter) : null;
+            if (after && after.book === item.book && after.chapter === item.chapter) {
+                run.to = item;
+            } else {
+                runs.push({ from: item, to: item });
+            }
+        });
+        return runs.map(({ from, to }) => {
+            if (from === to) {
+                return `${from.book} ${from.chapter}`;
+            }
+            return from.book === to.book
+                ? `${from.book} ${from.chapter} to ${to.chapter}`
+                : `${from.book} ${from.chapter} to ${to.book} ${to.chapter}`;
+        }).join(' and ');
+    }
+
+    // Words in a list of chapters, in the Bible now loaded. Kept per chapter:
+    // the Start note asks for the same day's count on every change.
+    wordsIn(items) {
+        return items.reduce((sum, item) => {
+            const key = `${this.currentVersion}|${item.book}|${item.chapter}`;
+            if (!(key in this.chapterWords)) {
+                const built = this.buildChapter(item.book, item.chapter);
+                this.chapterWords[key] = built ? built.words.length : 0;
+            }
+            return sum + this.chapterWords[key];
+        }, 0);
+    }
+
+    // The day the Start button offers: one they are part way through, or
+    // the first one not yet read. -1 once every day is read.
+    nextPlanDay(plan) {
+        const { done, at } = plan.progress;
+        if (at && !done.includes(at.day)) {
+            return at.day;
+        }
+        for (let day = 0; day < plan.def.days; day++) {
+            if (!done.includes(day)) {
+                return day;
+            }
+        }
+        return -1;
+    }
+
+    // Which chapter of a day the reader has reached (0 for the first).
+    planIndex(plan, day, items) {
+        const at = plan.progress.at;
+        return at && at.day === day ? Math.min(at.index, Math.max(0, items.length - 1)) : 0;
+    }
+
+    // Points the Start button at one day of the plan being followed. The
+    // book and chapter lists go to the chapter that day will open on, so
+    // they and the button still agree.
+    showPlanDay(day) {
+        const plan = this.activePlan();
+        const items = plan ? this.dayItems(plan.id, day) : [];
+        if (!items.length) {
+            this.planDay = null;
+            this.updateStartButton();
+            return;
+        }
+        this.planDay = day;
+        const item = items[this.planIndex(plan, day, items)];
+        this.bookSelect.value = item.book;
+        this.onBookChange();
+        this.chapterSelect.value = item.chapter;
+        this.updateStartButton();
+    }
+
+    // A book or chapter was picked by hand.
+    leavePlanDay() {
+        this.planDay = null;
+        this.setPlanNotice('');
+    }
+
+    savePlanPlace() {
+        const run = this.planRun;
+        if (!run) {
+            return;
+        }
+        this.changePlans(state => {
+            if (state.plans[run.id]) {
+                state.plans[run.id].at = { day: run.day, index: run.index };
+            }
+        });
+    }
+
+    // The last chapter of a plan day has been read. Tick the day off, close
+    // the reader, and leave the Start button on the next day. Before this
+    // the reader ran on into the next chapter for as long as it was left.
+    finishPlanDay() {
+        const { id, day } = this.planRun;
+        this.changePlans(state => {
+            const progress = state.plans[id];
+            if (!progress) {
+                return;
+            }
+            if (!progress.done.includes(day)) {
+                progress.done.push(day);
+            }
+            progress.at = null;
+        });
+        this.stopReading();
+        const plan = this.activePlan();
+        const finished = plan && plan.id === id && plan.progress.done.length >= plan.def.days;
+        this.setPlanNotice(finished
+            ? `Day ${day + 1} is done. You have read every day of this plan.`
+            : `Day ${day + 1} is done.`);
+    }
+
+    // The green line above the Start button. Empty text hides it.
+    setPlanNotice(text) {
+        if (!this.planNotice) {
+            return;
+        }
+        this.planNotice.hidden = !text;
+        this.planNotice.textContent = text;
+    }
+
+    // Starts following a plan, or picks one back up. A plan picked back up
+    // keeps its days read, and its start date moves so the reader is on
+    // pace from today: nobody should come back to "you are 40 days behind".
+    choosePlan(id) {
+        if (!Object.keys(PLANS).includes(id)) {
+            return;
+        }
+        this.changePlans(state => {
+            const progress = state.plans[id] || { done: [], at: null };
+            const start = new Date(this.today());
+            start.setDate(start.getDate() - progress.done.length);
+            progress.started = dayKey(start);
+            state.plans[id] = progress;
+            state.active = id;
+        });
+        this.setPlanNotice('');
+        this.planPicker.open = false;
+        this.selectDefaultChapter();
+        // The button just pressed is hidden now.
+        this.startBtn.focus({ preventScroll: true });
+    }
+
+    leavePlan() {
+        this.disarmRestart();
+        this.changePlans(state => { state.active = null; });
+        this.setPlanNotice('');
+        this.planDays.open = false;
+        this.selectDefaultChapter();
+        this.planPicker.querySelector('summary').focus({ preventScroll: true });
+    }
+
+    // "Start this plan over" clears every day read, which cannot be undone,
+    // so it takes two presses. The first changes the button's words to say
+    // what the second will do, and goes back by itself after six seconds.
+    restartPlan() {
+        const plan = this.activePlan();
         if (!plan) {
             return;
         }
-        
-        // Stop current reading if active
-        if (this.isPlaying) {
-            this.stopReading();
+        if (!this.restartArmedAt) {
+            const days = plan.progress.done.length;
+            this.restartArmedAt = Date.now();
+            this.planRestart.textContent = days > 0
+                ? `Press again to clear ${days} ${days === 1 ? 'day' : 'days'} read`
+                : 'Press again to start over';
+            this.restartTimer = setTimeout(() => this.disarmRestart(), 6000);
+            return;
         }
-        
-        // Put the lists on today's reading; the Start button follows them.
-        const todayReading = this.getTodayReading(plan);
-        if (todayReading) {
-            this.bookSelect.value = todayReading.book;
-            this.onBookChange();
-            this.chapterSelect.value = todayReading.chapter;
-            this.onChapterChange();
+        if (Date.now() - this.restartArmedAt < 600) {
+            return; // the second tap of a double tap is not a second press
+        }
+        this.disarmRestart();
+        this.changePlans(state => {
+            state.plans[plan.id] = { started: dayKey(this.today()), done: [], at: null };
+        });
+        this.setPlanNotice('');
+        this.planDays.open = false;
+        this.selectDefaultChapter();
+        this.startBtn.focus({ preventScroll: true });
+    }
+
+    disarmRestart() {
+        clearTimeout(this.restartTimer);
+        this.restartArmedAt = 0;
+        if (this.planRestart) {
+            this.planRestart.textContent = 'Start this plan over';
         }
     }
-    
-    // Each plan answers with the chapter today's reading starts on. The reader
-    // then rolls from chapter to chapter by itself, as it always does.
-    // `today` can be passed in so the dates can be tested.
-    getTodayReading(plan, today = new Date()) {
-        // Whole days counted in UTC from the date's own year, month and day.
-        // Subtracting local midnights was an hour short in summer time, which
-        // put the first hour of each summer day on the day before.
-        const year = today.getFullYear();
-        const dayOfYear = Math.round((Date.UTC(year, today.getMonth(), today.getDate()) - Date.UTC(year, 0, 1)) / 86400000) + 1;
-        const daysInYear = new Date(year, 1, 29).getMonth() === 1 ? 366 : 365;
-        const daysInMonth = new Date(year, today.getMonth() + 1, 0).getDate();
 
-        // The books of a plan laid end to end, one entry per chapter.
-        const chaptersOf = books => books.flatMap(book =>
-            Object.keys(this.bibleData[book] || {})
-                .sort((a, b) => parseInt(a) - parseInt(b))
-                .map(chapter => ({ book, chapter })));
-
-        // Day `day` of `days` (counting from 0) starts this far through.
-        const startOf = (chapters, day, days) =>
-            chapters[Math.min(chapters.length - 1, Math.floor((day * chapters.length) / days))] || null;
-
-        // Books are picked by their place in the 66, since their names are
-        // translated in some versions ("Salmos" for Psalms in Portuguese).
-        if (plan === 'bible-in-year') {
-            // 1 January opens Genesis 1. It used to open Genesis 3.
-            return startOf(chaptersOf(this.allBooks), dayOfYear - 1, daysInYear);
-        } else if (plan === 'nt-in-30') {
-            // Matthew onwards, in a 30-day cycle that restarts through the
-            // year. Every 30th day used to do nothing at all.
-            return startOf(chaptersOf(this.allBooks.slice(39)), (dayOfYear - 1) % 30, 30);
-        } else if (plan === 'psalms-proverbs-month') {
-            // 150 psalms then 31 chapters of Proverbs, spread over this
-            // month's days. It used to open the psalm with today's date as
-            // its number, so it never reached Proverbs and did nothing on
-            // the 31st.
-            return startOf(chaptersOf(this.allBooks.slice(18, 20)), today.getDate() - 1, daysInMonth);
+    // The tick beside a day in "All 30 days". It lets a reader mark a day
+    // they read somewhere else, or clear one to read it again.
+    setDayDone(day, done) {
+        const plan = this.activePlan();
+        if (!plan) {
+            return;
         }
+        this.changePlans(state => {
+            const progress = state.plans[plan.id];
+            if (!progress) {
+                return;
+            }
+            progress.done = progress.done.filter(d => d !== day);
+            if (done) {
+                progress.done.push(day);
+                if (progress.at && progress.at.day === day) {
+                    progress.at = null;
+                }
+            }
+        });
+        this.setPlanNotice('');
+        // The day on the Start button may have changed. This redraws the
+        // list too, so the keyboard goes back to the box just pressed.
+        this.selectDefaultChapter();
+        const box = this.planDayList.querySelector(`input[data-day="${day}"]`);
+        if (box) {
+            box.focus({ preventScroll: true });
+        }
+    }
 
-        return null;
+    // A day was pressed in "All 30 days": put it on the Start button.
+    pickPlanDay(day) {
+        this.setPlanNotice('');
+        this.showPlanDay(day);
+        this.planDays.open = false;
+        this.startBtn.focus({ preventScroll: true });
+        this.startBtn.scrollIntoView({ block: 'nearest' });
+    }
+
+    // "3 of 30 days read. You are 2 days behind." The pace comes from the
+    // date the plan was started: on its sixth day, five days read is on
+    // pace, six is today's reading done, and three is two behind.
+    planStatusLine(plan) {
+        const days = plan.def.days;
+        const done = plan.progress.done.length;
+        if (done >= days) {
+            return `All ${days} days read.`;
+        }
+        const today = Math.min(days, Math.max(1, daysBetween(plan.progress.started, dayKey(this.today())) + 1));
+        const behind = today - done - 1;
+        let pace = '';
+        if (done >= today) {
+            pace = ' Today\u2019s reading is done.';
+        } else if (behind > 0) {
+            pace = ` You are ${behind} ${behind === 1 ? 'day' : 'days'} behind.`;
+        }
+        return `${done} of ${days} days read.${pace}`;
+    }
+
+    // The plan's block on the opening screen: its name, the bar, the status
+    // line and "Back to Day 4". Runs with every updateStartButton().
+    renderPlan() {
+        if (!this.planBlock) {
+            return;
+        }
+        const plan = this.activePlan();
+        this.planBlock.hidden = !plan;
+        this.planPicker.hidden = !!plan;
+        if (!plan) {
+            return;
+        }
+        const done = plan.progress.done.length;
+        const next = this.nextPlanDay(plan);
+        this.planName.textContent = plan.def.name;
+        this.planBar.style.width = `${(100 * done / plan.def.days).toFixed(1)}%`;
+        this.planStatus.textContent = this.planStatusLine(plan);
+        this.planBack.hidden = next < 0 || this.planDay === next;
+        this.planBack.textContent = `Back to Day ${next + 1}`;
+        this.planDaysSummary.textContent = `All ${plan.def.days} days`;
+        if (!this.restartArmedAt) {
+            this.planRestart.hidden = done === 0 && !plan.progress.at;
+        }
+    }
+
+    // The list under "All 30 days": a tick box and a button for each day.
+    // Only drawn while it is open (a year is 365 rows), and emptied when it
+    // closes.
+    renderPlanDays() {
+        const plan = this.activePlan();
+        if (!this.planDays) {
+            return;
+        }
+        if (!plan || !this.planDays.open) {
+            this.planDayList.textContent = '';
+            return;
+        }
+        const scroll = this.planDayList.scrollTop;
+        this.planDayList.textContent = '';
+        for (let day = 0; day < plan.def.days; day++) {
+            const done = plan.progress.done.includes(day);
+            const row = document.createElement('li');
+            row.className = `plan-day${done ? ' done' : ''}${day === this.planDay ? ' current' : ''}`;
+
+            const label = document.createElement('label');
+            label.className = 'plan-check';
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.checked = done;
+            box.dataset.day = day;
+            box.setAttribute('aria-label', `Day ${day + 1} read`);
+            label.appendChild(box);
+
+            const open = document.createElement('button');
+            open.type = 'button';
+            open.className = 'plan-day-open';
+            open.dataset.day = day;
+            const number = document.createElement('span');
+            number.className = 'plan-day-number';
+            number.textContent = `Day ${day + 1}`;
+            const reading = document.createElement('span');
+            reading.className = 'plan-day-reading';
+            reading.textContent = this.dayLabel(this.dayItems(plan.id, day));
+            open.append(number, reading);
+
+            row.append(label, open);
+            this.planDayList.appendChild(row);
+        }
+        this.planDayList.scrollTop = scroll;
+    }
+
+    // The three plans under "Follow a reading plan", each with how long a
+    // day takes at the speed chosen. Only drawn while it is open.
+    renderPlanChoices() {
+        if (!this.planPicker) {
+            return;
+        }
+        if (!this.planPicker.open) {
+            this.planChoices.textContent = '';
+            return;
+        }
+        const speed = parseInt(this.speedSelect.value) || 300;
+        this.planChoices.textContent = '';
+        Object.keys(PLANS).forEach(id => {
+            const def = PLANS[id];
+            const words = this.wordsIn(this.scheduleOf(id).flatMap((_, day) => this.dayItems(id, day)));
+            const minutes = Math.max(1, Math.round(words / def.days / speed));
+            const kept = this.planState.plans[id] ? this.planState.plans[id].done.length : 0;
+
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'plan-choice';
+            button.dataset.plan = id;
+            const name = document.createElement('span');
+            name.className = 'plan-choice-name';
+            name.textContent = def.name;
+            const note = document.createElement('span');
+            note.className = 'plan-choice-note';
+            note.textContent = `About ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} a day at ${speed} words a minute.`
+                + (kept > 0 ? ` You have read ${kept} of ${def.days} days.` : '');
+            button.append(name, note);
+            this.planChoices.appendChild(button);
+        });
+    }
+
+    attachPlanListeners() {
+        if (!this.planBlock) {
+            return;
+        }
+        this.planPicker.addEventListener('toggle', () => this.renderPlanChoices());
+        this.planChoices.addEventListener('click', e => {
+            const choice = e.target.closest('.plan-choice');
+            if (choice) {
+                this.choosePlan(choice.dataset.plan);
+            }
+        });
+
+        this.planDays.addEventListener('toggle', () => {
+            this.renderPlanDays();
+            // Open on the day the button is offering, not on Day 1.
+            const row = this.planDayList.querySelector('.plan-day.current') || this.planDayList.querySelector('.plan-day:not(.done)');
+            if (this.planDays.open && row) {
+                this.planDayList.scrollTop = Math.max(0, row.offsetTop - this.planDayList.clientHeight / 3);
+            }
+            if (!this.planDays.open) {
+                this.disarmRestart();
+            }
+        });
+        this.planDayList.addEventListener('click', e => {
+            const open = e.target.closest('.plan-day-open');
+            if (open) {
+                this.pickPlanDay(parseInt(open.dataset.day));
+            }
+        });
+        this.planDayList.addEventListener('change', e => {
+            if (e.target.matches('input[type="checkbox"]')) {
+                this.setDayDone(parseInt(e.target.dataset.day), e.target.checked);
+            }
+        });
+
+        this.planBack.addEventListener('click', () => {
+            this.setPlanNotice('');
+            this.selectDefaultChapter();
+            this.startBtn.focus({ preventScroll: true });
+        });
+        this.planRestart.addEventListener('click', () => this.restartPlan());
+        this.planLeave.addEventListener('click', () => this.leavePlan());
+
+        // A day ticked off in another tab shows here too, unless this tab
+        // is in the middle of reading.
+        window.addEventListener('storage', e => {
+            if (e.key === 'bibleReader_plan' && this.currentWords.length === 0) {
+                this.loadPlans();
+                this.selectDefaultChapter();
+            }
+        });
+        // A page left open overnight comes back on a new day.
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && this.currentWords.length === 0) {
+                this.renderPlan();
+            }
+        });
     }
 }
 

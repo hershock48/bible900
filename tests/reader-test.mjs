@@ -287,44 +287,286 @@ for (const [version, lang, global] of [['BKR', 'cs', 'bibleDataBKR'], ['ALMEIDA'
 
 // ---- 5. reading plans --------------------------------------------------------
 {
+  const blocked = () => { Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } }); };
+  const speed = (p, wpm) => p.evaluate(wpm => { bibleReader.speedSelect.value = wpm; bibleReader.speedSelect.dispatchEvent(new Event('change')); }, String(wpm));
+  const plan = p => p.evaluate(() => {
+    const r = bibleReader;
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem('bibleReader_plan') || 'null'); } catch (e) { saved = undefined; }
+    return {
+      button: r.startBtn.textContent, note: r.startNote.textContent, name: r.planName.textContent, status: r.planStatus.textContent,
+      notice: r.planNotice.hidden ? '' : r.planNotice.textContent, block: !r.planBlock.hidden, picker: !r.planPicker.hidden,
+      back: r.planBack.hidden ? '' : r.planBack.textContent, book: r.bookSelect.value, chapter: r.chapterSelect.value,
+      saved, progress: r.progressText.textContent, focus: document.activeElement.id,
+    };
+  });
+  const edit = (p, id, change) => p.evaluate(([id, change]) => {
+    const all = JSON.parse(localStorage.getItem('bibleReader_plan'));
+    Object.assign(all.plans[id], change);
+    localStorage.setItem('bibleReader_plan', JSON.stringify(all));
+  }, [id, change]);
+  // Jumps to the last two words of the chapter on screen.
+  const toEnd = p => p.evaluate(() => { const r = bibleReader; r.currentIndex = Math.max(r.currentIndex, r.currentWords.length - 2); });
+  const closed = p => p.waitForFunction(() => bibleReader.readerContainer.style.display === 'none', null, { timeout: 15000 }).catch(() => {});
+  // Both lists are drawn when they open, a moment after the click.
+  const openPlans = async p => { await p.click('#plans summary'); await p.waitForSelector('.plan-choice'); };
+  const openDays = async p => { await p.click('#plan-days summary'); await p.waitForSelector('.plan-day'); };
+  const wide = p => p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+
   const p = await open();
-  const plans = await p.evaluate(() => {
-    const r = bibleReader, out = { shape: {}, nulls: 0 };
-    const at = (plan, y, m, d, h = 12) => { const t = r.getTodayReading(plan, new Date(y, m, d, h)); return t ? `${t.book} ${t.chapter}` : null; };
-    out.year = [at('bible-in-year', 2027, 0, 1), at('bible-in-year', 2027, 6, 2), at('bible-in-year', 2027, 11, 31), at('bible-in-year', 2028, 11, 31)];
-    out.nt = [at('nt-in-30', 2027, 0, 1), at('nt-in-30', 2027, 0, 30), at('nt-in-30', 2027, 0, 31), at('nt-in-30', 2027, 1, 14)];
-    out.pp = [at('psalms-proverbs-month', 2027, 0, 1), at('psalms-proverbs-month', 2027, 0, 26), at('psalms-proverbs-month', 2027, 0, 31), at('psalms-proverbs-month', 2027, 1, 28), at('psalms-proverbs-month', 2027, 3, 30)];
-    out.summer = [at('bible-in-year', 2027, 6, 1, 0), at('bible-in-year', 2027, 6, 1, 12), at('bible-in-year', 2027, 6, 1, 23)];
-    for (let d = 0; d < 366; d++) for (const plan of ['bible-in-year', 'nt-in-30', 'psalms-proverbs-month']) if (!r.getTodayReading(plan, new Date(2028, 0, 1 + d, 12))) out.nulls++;
-    const order = r.allBooks.flatMap(b => Object.keys(r.bibleData[b]).map(c => `${b} ${c}`));
-    let last = -1; out.backwards = 0;
-    for (let d = 0; d < 365; d++) { const i = order.indexOf(at('bible-in-year', 2027, 0, 1 + d)); if (i < last) out.backwards++; last = i; }
+
+  // the days themselves
+  const sched = await p.evaluate(() => {
+    const r = bibleReader, out = { shape: {} };
+    for (const id of Object.keys(PLANS)) {
+      const days = r.scheduleOf(id), flat = days.flat().map(x => x.join(':'));
+      const words = days.map((_, d) => r.wordsIn(r.dayItems(id, d)));
+      out[id] = { days: days.length, chapters: flat.length, unique: new Set(flat).size, empty: days.filter(d => !d.length).length, min: Math.min(...words), max: Math.max(...words), first: r.dayLabel(r.dayItems(id, 0)), last: r.dayLabel(r.dayItems(id, days.length - 1)) };
+    }
+    out.inOrder = r.scheduleOf('bible-in-year').flat().every(([b, c], i, all) => i === 0 || (b === all[i - 1][0] && +c === +all[i - 1][1] + 1) || (b === all[i - 1][0] + 1 && c === '1'));
+    out.proverbsDaily = r.scheduleOf('psalms-proverbs-month').every((day, d) => day.filter(([b]) => b === 19).length === 1 && day[day.length - 1][0] === 19 && day[day.length - 1][1] === String(d + 1) && day[0][0] === 18);
+    out.psalm119 = r.dayLabel(r.dayItems('psalms-proverbs-month', r.scheduleOf('psalms-proverbs-month').findIndex(day => day.some(([b, c]) => b === 18 && c === '119'))));
     for (const g of ['bibleData', 'bibleDataCUV', 'bibleDataALMEIDA', 'bibleDataSYNODAL', 'bibleDataRCCV', 'bibleDataBKR']) {
       const data = eval(g), books = Object.keys(data);
-      out.shape[g] = [books.length, Object.keys(data[books[18]]).length, Object.keys(data[books[19]]).length, Object.keys(data[books[39]]).length].join('/');
+      out.shape[g] = [books.length, books.reduce((n, b) => n + Object.keys(data[b]).length, 0), Object.keys(data[books[18]]).length, Object.keys(data[books[19]]).length, Object.keys(data[books[39]]).length].join('/');
     }
     return out;
   });
-  check('Bible in a Year: 1 Jan is Genesis 1, 31 Dec is in Revelation', plans.year[0] === 'Genesis 1' && /^Revelation (19|20|21|22)$/.test(plans.year[2]) && /^Revelation/.test(plans.year[3]), plans.year);
-  check('Bible in a Year never goes backwards', plans.backwards === 0, plans.backwards);
-  check('NT in 30: day 1 Matthew 1, day 30 near the end, day 31 starts over', plans.nt[0] === 'Matthew 1' && /^Revelation/.test(plans.nt[1]) && plans.nt[2] === 'Matthew 1', plans.nt);
-  check('Psalms and Proverbs: starts at Psalm 1 and reaches Proverbs', plans.pp[0] === 'Psalms 1' && /^Proverbs/.test(plans.pp[2]) && /^Proverbs/.test(plans.pp[3]) && /^Proverbs/.test(plans.pp[4]), plans.pp);
-  check('every plan opens something on every day of a leap year', plans.nulls === 0, plans.nulls);
-  check('same reading at midnight, noon and 11pm in summer', new Set(plans.summer).size === 1, plans.summer);
-  check('all six Bibles have 66 books with Psalms, Proverbs and Matthew in place', Object.values(plans.shape).every(v => v === '66/150/31/28'), plans.shape);
+  const year = sched['bible-in-year'], nt = sched['nt-in-30'], pp = sched['psalms-proverbs-month'];
+  check('Bible in a Year: 365 days, all 1,189 chapters once and in order', year.days === 365 && year.chapters === 1189 && year.unique === 1189 && sched.inOrder && year.first === 'Genesis 1 to 3' && /^Revelation \d+ to 22$/.test(year.last), year);
+  check('New Testament in 30 Days: 260 chapters once, Matthew 1 to Revelation 22', nt.days === 30 && nt.chapters === 260 && nt.unique === 260 && nt.first === 'Matthew 1 to 9' && /^Revelation \d+ to 22$/.test(nt.last), nt);
+  check('its days are even: 18 to 23 minutes at 300 words a minute', Math.round(nt.min / 300) >= 18 && Math.round(nt.max / 300) <= 23, [nt.min, nt.max]);
+  check('Psalms and Proverbs: 31 days, 150 psalms and 31 chapters of Proverbs once', pp.days === 31 && pp.chapters === 181 && pp.unique === 181 && pp.first === 'Psalms 1 to 7 and Proverbs 1', pp);
+  check('every day opens with psalms and ends with that day\'s chapter of Proverbs', sched.proverbsDaily, sched.proverbsDaily);
+  check('Psalm 119 gets a day to itself', sched.psalm119 === 'Psalms 119 and Proverbs 27', sched.psalm119);
+  check('no plan has an empty day', year.empty + nt.empty + pp.empty === 0, [year.empty, nt.empty, pp.empty]);
+  check('all six Bibles have the same 66 books and 1,189 chapters, so one set of days fits them all', Object.values(sched.shape).every(v => v === '66/1189/150/31/28'), sched.shape);
 
+  // choosing a plan
+  let s = await plan(p);
+  check('no plan yet: the plans are offered, no plan block, the old list is gone', !s.block && s.picker && s.button === 'Start Genesis 1' && await p.$('#reading-plan-select') === null, s);
+  await openPlans(p);
+  let choices = await p.$$eval('.plan-choice', all => all.map(b => b.textContent));
+  check('three plans, each with its minutes a day', choices.length === 3 && choices[0] === 'Bible in a YearAbout 7 minutes a day at 300 words a minute.' && choices[1] === 'New Testament in 30 DaysAbout 20 minutes a day at 300 words a minute.' && choices[2] === 'Psalms and Proverbs in a MonthAbout 6 minutes a day at 300 words a minute.', choices);
+  await speed(p, 600);
+  choices = await p.$$eval('.plan-choice', all => all.map(b => b.textContent));
+  check('the minutes follow the speed', /About 10 minutes a day at 600 words a minute\./.test(choices[1]), choices[1]);
+  await speed(p, 300);
+  await p.click('.plan-choice[data-plan="nt-in-30"]');
+  s = await plan(p);
+  check('choosing a plan: "Start Day 1" and what the day holds', s.button === 'Start Day 1' && s.note === 'Matthew 1 to 9, about 20 minutes. King James Version, 300 words a minute.', s);
+  check('the plan block shows, the picker goes, the keyboard is on Start', s.block && !s.picker && s.name === 'New Testament in 30 Days' && s.status === '0 of 30 days read.' && s.focus === 'start-btn' && s.back === '', s);
+  check('the lists sit on the day\'s first chapter', s.book === 'Matthew' && s.chapter === '1', [s.book, s.chapter]);
+  check('saved, with today as the start', s.saved.active === 'nt-in-30' && /^\d{4}-\d\d-\d\d$/.test(s.saved.plans['nt-in-30'].started) && s.saved.plans['nt-in-30'].done.length === 0, s.saved);
+
+  // reading a day
+  await speed(p, 900);
+  await start(p);
+  let r = await state(p); s = await plan(p);
+  check('Start opens the day at its first chapter', r.playing && r.book === 'Matthew' && r.chapter === '1', r);
+  check('the words line says which chapter of the day', / \u00B7 Day 1, chapter 1 of 9$/.test(s.progress), s.progress);
+  await toEnd(p);
+  await p.waitForFunction(() => bibleReader.currentChapter === '2' && bibleReader.currentIndex > 2, null, { timeout: 15000 }).catch(() => {});
+  s = await plan(p);
+  check('the next chapter of the day follows, and the place in the day is saved', / \u00B7 Day 1, chapter 2 of 9$/.test(s.progress) && s.saved.plans['nt-in-30'].at.day === 0 && s.saved.plans['nt-in-30'].at.index === 1, [s.progress, s.saved]);
+  await stop(p);
+  s = await plan(p);
+  check('after Stop: "Continue Day 1", picking up in Matthew 2', s.button === 'Continue Day 1' && /^Picks up in Matthew 2, about \d+ minutes left\. King James Version, 900 words a minute\.$/.test(s.note), s);
+  await p.reload(); await ready(p);
+  s = await plan(p);
+  check('after a reload the plan and the place are still there', s.button === 'Continue Day 1' && s.book === 'Matthew' && s.chapter === '2' && s.block, s);
+
+  // the end of a day
+  await edit(p, 'nt-in-30', { at: { day: 0, index: 8 } });
+  await p.reload(); await ready(p);
+  await start(p);
+  r = await state(p);
+  check('Continue opens the chapter the day had reached', r.book === 'Matthew' && r.chapter === '9', r);
+  await toEnd(p);
+  await p.waitForFunction(() => document.querySelector('.celebration-text'), null, { timeout: 15000 }).catch(() => {});
+  const card = await p.textContent('.celebration-content').catch(() => '');
+  check('the last chapter of the day says the day is done', /Day 1 done/.test(card) && /New Testament in 30 Days/.test(card) && !/Chapter Complete/.test(card), card);
+  await closed(p); await settle(p);
+  r = await state(p); s = await plan(p);
+  check('the reader closes at the end of the day; it does not run on into Matthew 10', !r.playing && !r.open && r.book === null, r);
+  check('the day is ticked off and the next one is on the button', s.notice === 'Day 1 is done.' && s.button === 'Start Day 2' && /^Matthew 10 to 15, about \d+ minutes\./.test(s.note) && s.status === '1 of 30 days read. Today\u2019s reading is done.', s);
+  check('saved: day 1 read, no place inside a day', JSON.stringify(s.saved.plans['nt-in-30'].done) === '[0]' && s.saved.plans['nt-in-30'].at === null, s.saved);
+  check('the keyboard is on Start, and nothing popped up', s.focus === 'start-btn' && p.dialogs.length === 0 && p.errors.length === 0, [s.focus, p.dialogs, p.errors]);
+  await start(p);
+  r = await state(p); s = await plan(p);
+  check('Start Day 2 opens Matthew 10 and clears the notice', r.book === 'Matthew' && r.chapter === '10' && s.notice === '', [r, s.notice]);
+  await stop(p);
+
+  // the pace
+  const pace = await p.evaluate(() => {
+    const r = bibleReader, progress = r.planState.plans['nt-in-30'];
+    const line = (started, done, y, m, d, h = 12) => {
+      progress.started = started;
+      progress.done = Array.from({ length: done }, (_, i) => i);
+      r.today = () => new Date(y, m, d, h);
+      return r.planStatusLine(r.activePlan());
+    };
+    const out = [
+      line('2027-01-01', 3, 2027, 0, 6), line('2027-01-01', 4, 2027, 0, 6), line('2027-01-01', 5, 2027, 0, 6), line('2027-01-01', 6, 2027, 0, 6),
+      line('2027-01-01', 10, 2027, 2, 30), line('2027-03-13', 2, 2027, 2, 15, 0), line('2027-03-13', 2, 2027, 2, 15, 23),
+      line('2027-06-01', 0, 2027, 4, 30), line('2027-01-01', 30, 2027, 0, 6),
+    ];
+    r.today = () => new Date();
+    r.loadPlans(); // back to what is saved
+    return out;
+  });
+  check('pace: on day 6, three read is two behind and four read is one behind', pace[0] === '3 of 30 days read. You are 2 days behind.' && pace[1] === '4 of 30 days read. You are 1 day behind.', pace);
+  check('pace: five read says nothing more, six read is today done', pace[2] === '5 of 30 days read.' && pace[3] === '6 of 30 days read. Today\u2019s reading is done.', pace);
+  check('pace: long after day 30 it stops counting at day 30', pace[4] === '10 of 30 days read. You are 19 days behind.', pace[4]);
+  check('pace: the same day number at midnight and 11pm across the March clock change', pace[5] === '2 of 30 days read.' && pace[6] === pace[5], [pace[5], pace[6]]);
+  check('pace: a clock set back before the start date is day 1, and a full plan says so', pace[7] === '0 of 30 days read.' && pace[8] === 'All 30 days read.', [pace[7], pace[8]]);
+
+  // the list of days
+  await openDays(p);
+  let rows = await p.$$eval('.plan-day', all => all.map(li => ({ text: li.querySelector('.plan-day-open').textContent, done: li.classList.contains('done'), current: li.classList.contains('current'), checked: li.querySelector('input').checked, label: li.querySelector('input').getAttribute('aria-label') })));
+  check('All 30 days: 30 rows, day 1 ticked, day 2 marked as the one on the button', (await p.textContent('#plan-days-summary')) === 'All 30 days' && rows.length === 30 && rows[0].done && rows[0].checked && rows[1].current && !rows[1].checked && rows[4].text === 'Day 5Mark 1 to 7' && rows[4].label === 'Day 5 read', rows.slice(0, 5));
+  await p.click('input[data-day="1"]');
+  s = await plan(p);
+  check('ticking a day by hand counts it, moves the button on and drops the place inside it', s.status.startsWith('2 of 30 days read.') && s.button === 'Start Day 3' && s.saved.plans['nt-in-30'].at === null, s);
+  check('the keyboard stays on the box just ticked', await p.evaluate(() => document.activeElement.getAttribute('aria-label')) === 'Day 2 read', '');
+  await p.click('input[data-day="0"]');
+  s = await plan(p);
+  check('clearing a tick puts that day back on the button', s.status.startsWith('1 of 30 days read.') && s.button === 'Start Day 1', s);
+  await p.click('input[data-day="0"]');
+  await p.click('.plan-day-open[data-day="8"]');
+  s = await plan(p);
+  check('pressing a day puts it on the button, closes the list and offers the way back', s.button === 'Start Day 9' && /^Luke 9 to 13, about \d+ minutes\./.test(s.note) && s.back === 'Back to Day 3' && s.focus === 'start-btn' && !(await visible(p, '#plan-day-list')), s);
+  await p.click('#plan-back');
+  s = await plan(p);
+  check('Back to Day 3 does that', s.button === 'Start Day 3' && s.back === '' && s.focus === 'start-btn', s);
+
+  // a chapter picked by hand
+  await pick(p, 'John', '3', 900);
+  s = await plan(p);
+  check('a chapter picked by hand goes on the button, with the way back to the plan', s.button === 'Start John 3' && s.note === 'King James Version, 900 words a minute' && s.back === 'Back to Day 3' && s.block, s);
+  await start(p); await p.waitForTimeout(400);
+  r = await state(p); s = await plan(p);
+  check('and reads outside the plan', r.book === 'John' && r.chapter === '3' && !/Day/.test(s.progress), s.progress);
+  await stop(p);
+  s = await plan(p);
+  check('after Stop the button is back on the plan\'s day, and nothing was ticked', s.button === 'Start Day 3' && s.status.startsWith('2 of 30 days read.') && s.saved.plans['nt-in-30'].at === null, s);
+
+  // leaving, coming back, starting over
+  await openDays(p); await p.click('#plan-leave');
+  s = await plan(p);
+  check('Leave this plan: the plans are offered again, the button is the reader\'s own place, the days are kept', !s.block && s.picker && s.button === 'Continue John 3' && s.saved.active === null && s.saved.plans['nt-in-30'].done.length === 2, s);
+  check('and the keyboard is on "Follow a reading plan"', await p.evaluate(() => document.activeElement.textContent) === 'Follow a reading plan', '');
+  await openPlans(p);
+  const kept = await p.textContent('.plan-choice[data-plan="nt-in-30"]');
+  check('the plan left behind says what was read', /You have read 2 of 30 days\.$/.test(kept), kept);
+  await edit(p, 'nt-in-30', { started: '2026-01-01' });
+  await p.click('.plan-choice[data-plan="nt-in-30"]');
+  s = await plan(p);
+  check('picking it back up keeps the days and starts the pace from today', s.button === 'Start Day 3' && s.status === '2 of 30 days read.', s);
+  await openDays(p);
+  await p.click('#plan-restart');
+  const armed = await p.textContent('#plan-restart');
+  await p.waitForTimeout(6300);
+  check('Start this plan over asks for a second press, and goes back if left alone', armed === 'Press again to clear 2 days read' && (await p.textContent('#plan-restart')) === 'Start this plan over' && (await plan(p)).saved.plans['nt-in-30'].done.length === 2, armed);
+  await p.dblclick('#plan-restart');
+  s = await plan(p);
+  check('a double tap on it clears nothing', s.saved.plans['nt-in-30'].done.length === 2 && (await p.textContent('#plan-restart')) === 'Press again to clear 2 days read', s.saved);
+  await p.waitForTimeout(700);
+  await p.click('#plan-restart');
+  s = await plan(p);
+  check('the second press starts the plan over', s.saved.plans['nt-in-30'].done.length === 0 && s.button === 'Start Day 1' && s.status === '0 of 30 days read.' && s.focus === 'start-btn', s);
+
+  // psalms, then Proverbs
+  await openDays(p); await p.click('#plan-leave');
+  await openPlans(p); await p.click('.plan-choice[data-plan="psalms-proverbs-month"]');
+  s = await plan(p);
+  check('Psalms and Proverbs, day 1', s.button === 'Start Day 1' && /^Psalms 1 to 7 and Proverbs 1, about \d+ minutes?\. King James Version/.test(s.note) && s.name === 'Psalms and Proverbs in a Month', s);
+  await edit(p, 'psalms-proverbs-month', { at: { day: 0, index: 6 } });
+  await p.reload(); await ready(p);
+  await start(p);
+  r = await state(p);
+  check('part way through the day it opens on Psalm 7', r.book === 'Psalms' && r.chapter === '7', r);
+  await toEnd(p);
+  await p.waitForFunction(() => bibleReader.currentBook !== 'Psalms' && bibleReader.currentIndex > 2, null, { timeout: 15000 }).catch(() => {});
+  r = await state(p);
+  check('after the day\'s last psalm comes Proverbs 1, not Psalm 8', r.book === 'Proverbs' && r.chapter === '1', r);
+  await stop(p);
+
+  // another language
   await p.click('#options summary');
-  await p.selectOption('#reading-plan-select', 'psalms-proverbs-month');
-  const chosen = await p.evaluate(() => [bibleReader.bookSelect.value, bibleReader.chapterSelect.value, bibleReader.startBtn.textContent]);
-  check('choosing a plan points the Start button at today\'s chapter', /^(Psalms|Proverbs)$/.test(chosen[0]) && chosen[1] !== '' && chosen[2] === `Start ${chosen[0]} ${chosen[1]}`, chosen);
-  // Portuguese names its books differently
   await p.selectOption('#language-select', 'pt');
-  await p.selectOption('#reading-plan-select', '');
-  await p.selectOption('#reading-plan-select', 'psalms-proverbs-month');
-  const pt = await p.evaluate(() => [bibleReader.bookSelect.value, bibleReader.chapterSelect.value, bibleReader.startBtn.textContent]);
-  check('the plan works in Portuguese too', /^(Salmos|Prov)/.test(pt[0]) && pt[1] !== '' && pt[2] === `Start ${pt[0]} ${pt[1]}`, pt);
-  check('plans: no dialogs, no errors', p.dialogs.length === 0 && p.errors.length === 0, [p.dialogs, p.errors]);
+  s = await plan(p);
+  check('the plan follows into Portuguese, at the same place', s.button === 'Continue Day 1' && /^Picks up in Prov/.test(s.note) && s.block, s);
+  await p.selectOption('#language-select', 'en');
+
+  // the last day of a plan
+  await edit(p, 'psalms-proverbs-month', { done: Array.from({ length: 30 }, (_, i) => i), at: { day: 30, index: 7 } });
+  await p.reload(); await ready(p);
+  s = await plan(p);
+  check('the last day of a plan', s.button === 'Continue Day 31' && /^Picks up in Proverbs 31,/.test(s.note) && s.status.startsWith('30 of 31 days read.'), s);
+  await speed(p, 900); await start(p); await toEnd(p); await closed(p); await settle(p);
+  s = await plan(p);
+  check('finishing it finishes the plan', s.notice === 'Day 31 is done. You have read every day of this plan.' && s.status === 'All 31 days read.' && s.back === '' && !/Day/.test(s.button) && s.block, s);
+  check('with no popup and no error', p.dialogs.length === 0 && p.errors.length === 0, [p.dialogs, p.errors]);
+
+  // storage holding something else
+  const junk = [];
+  for (const text of ['garbage', '{"active":"nope"}', '{"active":"__proto__","plans":{"__proto__":{"done":[]}}}', '[]', 'null', '{"active":"nt-in-30","plans":{"nt-in-30":{"done":"x","at":{"day":99,"index":-1},"started":7}}}']) {
+    await p.evaluate(text => localStorage.setItem('bibleReader_plan', text), text);
+    await p.reload(); await ready(p);
+    const j = await plan(p);
+    junk.push(`${j.block ? j.button + ' / ' + j.status : 'no plan'}`);
+  }
+  check('junk in the saved plans is dropped, and a half-readable plan is kept', junk.slice(0, 5).every(j => j === 'no plan') && junk[5] === 'Start Day 1 / 0 of 30 days read.' && p.errors.length === 0, [junk, p.errors]);
+
+  // two tabs
+  const q = await p.context().newPage();
+  q.errors = []; q.on('pageerror', e => q.errors.push(e.message));
+  await q.goto(BASE + '/'); await ready(q);
+  await openDays(q);
+  await q.click('input[data-day="0"]');
+  await p.waitForFunction(() => /^1 of 30/.test(bibleReader.planStatus.textContent), null, { timeout: 5000 }).catch(() => {});
+  s = await plan(p);
+  check('a day ticked in one tab shows in the other', s.status.startsWith('1 of 30 days read.') && s.button === 'Start Day 2' && q.errors.length === 0, s);
+  await q.close();
   await p.context().close();
+
+  // storage switched off
+  const off = await open({ init: blocked });
+  await openPlans(off); await off.click('.plan-choice[data-plan="psalms-proverbs-month"]');
+  await speed(off, 900); await start(off); await toEnd(off);
+  await off.waitForFunction(() => bibleReader.currentChapter === '2' && bibleReader.currentIndex > 2, null, { timeout: 15000 }).catch(() => {});
+  await stop(off);
+  s = await plan(off);
+  check('with storage blocked a plan still works until the page is closed', s.button === 'Continue Day 1' && /^Picks up in Psalms 2,/.test(s.note) && off.errors.length === 0 && off.dialogs.length === 0, [s, off.errors, off.dialogs]);
+  await off.context().close();
+
+  // a small phone, and a year of days
+  const ph = await open({ viewport: { width: 320, height: 640 } });
+  await openPlans(ph);
+  const pickerWide = await wide(ph);
+  const choiceHeights = await ph.$$eval('.plan-choice', all => all.map(b => Math.round(b.getBoundingClientRect().height)));
+  await ph.click('.plan-choice[data-plan="bible-in-year"]');
+  s = await plan(ph);
+  check('Bible in a Year starts at Genesis 1 on the day it is chosen', s.button === 'Start Day 1' && s.note === 'Genesis 1 to 3, about 7 minutes. King James Version, 300 words a minute.' && s.status === '0 of 365 days read.', s);
+  await edit(ph, 'bible-in-year', { done: Array.from({ length: 200 }, (_, i) => i) });
+  await ph.reload(); await ready(ph);
+  await openDays(ph);
+  const list = await ph.evaluate(() => {
+    const box = bibleReader.planDayList.getBoundingClientRect(), row = document.querySelector('.plan-day.current').getBoundingClientRect();
+    return {
+      rows: document.querySelectorAll('.plan-day').length, current: document.querySelector('.plan-day.current .plan-day-number').textContent,
+      inView: row.top >= box.top && row.bottom <= box.bottom,
+      smallest: Math.min(...[...document.querySelectorAll('.plan-check, .plan-day-open')].map(el => Math.round(el.getBoundingClientRect().height))),
+      narrowestBox: Math.min(...[...document.querySelectorAll('.plan-check')].map(el => Math.round(el.getBoundingClientRect().width))),
+      buttons: [...document.querySelectorAll('.plan-actions button, #plan-days summary')].map(el => Math.round(el.getBoundingClientRect().height)),
+    };
+  });
+  check('a year lists 365 days and opens on the day the button offers', list.rows === 365 && list.current === 'Day 201' && list.inView, list);
+  check('phone: nothing runs off the side with the plans or the days open', pickerWide <= 0 && (await wide(ph)) <= 0, [pickerWide, await wide(ph)]);
+  check('phone: every plan control is at least 48px to tap', list.smallest >= 48 && list.narrowestBox >= 48 && list.buttons.every(h => h >= 48) && choiceHeights.every(h => h >= 48), [list, choiceHeights]);
+  check('phone: no errors', ph.errors.length === 0 && ph.dialogs.length === 0, [ph.errors, ph.dialogs]);
+  await ph.context().close();
 }
 
 // ---- 6. keys -------------------------------------------------------------------

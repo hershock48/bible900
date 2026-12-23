@@ -20,6 +20,15 @@ A simple, clean website for speed reading the entire Bible using RSVP (Rapid Ser
    - **Back a sentence** (the button or the left arrow) goes back to the start of the sentence. The right arrow goes on to the next one.
    - The up and down arrows change the speed. **Stop** (or Escape) returns to the opening screen.
 
+### Reading plans
+
+"Follow a reading plan" under the button offers three: Bible in a Year, New Testament in 30 Days, and Psalms and Proverbs in a Month. A plan starts on the day it is chosen.
+
+- Each day is a set list of chapters. The button says "Start Day 4", the line under it says what the day holds and about how long it takes at the speed chosen, and the reader stops at the end of the day's last chapter and ticks the day off.
+- Days are sized by word count, not chapter count, and worked out from the King James text. All six Bibles here have the same 1,189 chapters, so a day is the same day in every language. `PLANS` and `scheduleOf` in `app.js`.
+- "All 30 days" lists every day with a box to tick it read by hand and a button to read that day next. "Leave this plan" keeps the days read. "Start this plan over" clears them and takes two presses.
+- Progress is saved in the browser under `bibleReader_plan` (the shape is written out above `loadPlans` in `app.js`). Nothing is sent anywhere, so a plan does not follow the reader to another device.
+
 ### How the words are timed and placed
 
 - Each word keeps its punctuation. A word ending in a comma, semicolon or colon stays up 1.5 times as long as a plain word, and one ending a sentence 2.2 times as long. The plain words are shortened to pay for that, so a chapter still takes its word count divided by the speed chosen. `weightOf` and `prepareText` in `app.js`.

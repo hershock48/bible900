@@ -250,6 +250,219 @@ body.reading header {
     outline-offset: 2px;
 }
 
+/* ---- Reading plans (opening screen) ---------------------------------------
+   app.js shows and hides these with the hidden attribute. Several of them
+   set a display of their own, which would otherwise win over it. */
+.start [hidden] {
+    display: none !important;
+}
+
+/* "Day 4 is done." #1d5a2c on #e6f4ea measures 7.0. */
+.plan-notice {
+    max-width: 520px;
+    margin: 0 auto 20px;
+    padding: 12px 16px;
+    border-radius: 10px;
+    background: #e6f4ea;
+    color: #1d5a2c;
+    font-size: 1.1rem;
+    font-weight: 700;
+}
+
+.plan-block {
+    margin-top: 24px;
+    padding-top: 22px;
+    border-top: 1px solid #e3e0ea;
+}
+
+.plan-name {
+    margin: 0 0 12px;
+    color: #2b2b2b;
+    font-size: 1.1rem;
+    font-weight: 700;
+}
+
+/* How much of the plan is read. The status line under it says the same in
+   words, so the bar is hidden from screen readers in the HTML. */
+.plan-track {
+    max-width: 420px;
+    height: 8px;
+    margin: 0 auto;
+    border-radius: 4px;
+    background: #e0e0e0;
+    overflow: hidden;
+}
+
+.plan-bar {
+    width: 0;
+    height: 100%;
+    border-radius: 4px;
+    background: #4c2a73;
+}
+
+.plan-status {
+    margin-top: 10px;
+    color: #555;
+}
+
+.plan-back {
+    margin-top: 12px;
+}
+
+/* Every day of the plan. A year is 365 rows, so the list scrolls inside
+   itself. position: relative is what app.js measures a row's place from
+   when it opens the list on the current day. */
+.plan-day-list {
+    position: relative;
+    max-width: 520px;
+    max-height: 50vh;
+    margin: 8px auto 0;
+    padding: 0;
+    overflow-y: auto;
+    border: 1px solid #e3e0ea;
+    border-radius: 10px;
+    list-style: none;
+    text-align: left;
+}
+
+.plan-day {
+    display: flex;
+    align-items: stretch;
+    border-bottom: 1px solid #eeeaf4;
+}
+
+.plan-day:last-child {
+    border-bottom: 0;
+}
+
+.plan-day.current {
+    background: #f5f2fb;
+}
+
+/* The tick box is 24px, inside a 52px label that takes the tap. */
+.plan-check {
+    display: flex;
+    flex: 0 0 52px;
+    align-items: center;
+    justify-content: center;
+    min-height: 52px;
+    cursor: pointer;
+}
+
+.plan-check input {
+    width: 24px;
+    height: 24px;
+    accent-color: #4c2a73;
+    cursor: pointer;
+}
+
+.plan-check input:focus-visible {
+    outline: 3px solid #333;
+    outline-offset: 2px;
+}
+
+.plan-day-open {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 12px;
+    min-width: 0;
+    padding: 8px 14px 8px 4px;
+    border: 0;
+    background: none;
+    color: #2b2b2b;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.plan-day-open:hover {
+    background: #f1eef8;
+}
+
+.plan-day-open:active {
+    background: #e4def2;
+}
+
+.plan-day-open:focus-visible {
+    outline: 3px solid #333;
+    outline-offset: -3px;
+}
+
+.plan-day-number {
+    flex: 0 0 4.4em;
+    color: #4c2a73;
+    font-weight: 700;
+}
+
+.plan-day-reading {
+    flex: 1 1 10em;
+    overflow-wrap: anywhere;
+}
+
+/* #5f5f5f on white measures 6.5. */
+.plan-day.done .plan-day-reading {
+    color: #5f5f5f;
+}
+
+.plan-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 14px;
+}
+
+.plan-choices {
+    display: grid;
+    gap: 10px;
+    max-width: 520px;
+    margin: 8px auto 4px;
+}
+
+.plan-choice {
+    display: block;
+    width: 100%;
+    min-height: 64px;
+    padding: 12px 16px;
+    border: 2px solid #d9d2e8;
+    border-radius: 12px;
+    background: white;
+    color: #2b2b2b;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.2s, transform 0.1s;
+}
+
+.plan-choice:hover {
+    background: #f1eef8;
+}
+
+.plan-choice:active {
+    background: #e4def2;
+    transform: scale(0.99);
+}
+
+.plan-choice:focus-visible {
+    outline: 3px solid #333;
+    outline-offset: 2px;
+}
+
+.plan-choice-name {
+    display: block;
+    color: #4c2a73;
+    font-weight: 700;
+}
+
+.plan-choice-note {
+    display: block;
+    margin-top: 2px;
+    color: #555;
+    font-size: 0.95rem;
+}
+
 .controls {
     display: flex;
     flex-wrap: wrap;
@@ -848,8 +1061,75 @@ body.dark-mode .verse:active {
 }
 
 body.dark-mode .controls,
-body.dark-mode .chapter-text {
+body.dark-mode .chapter-text,
+body.dark-mode .plan-block {
     border-top-color: #4d4d64;
+}
+
+/* Reading plans on the dark card (#2d2d44). #9be3ae on #24402c measures 7.6,
+   #c9b8ff on the card 7.5, #d0d0d0 on the card 8.9. */
+body.dark-mode .plan-notice {
+    background: #24402c;
+    color: #9be3ae;
+}
+
+body.dark-mode .plan-name,
+body.dark-mode .plan-day-open,
+body.dark-mode .plan-choice {
+    color: #e8e8e8;
+}
+
+body.dark-mode .plan-status,
+body.dark-mode .plan-choice-note,
+body.dark-mode .plan-day.done .plan-day-reading {
+    color: #d0d0d0;
+}
+
+body.dark-mode .plan-track {
+    background: #4d4d64;
+}
+
+body.dark-mode .plan-bar {
+    background: #a78bfa;
+}
+
+body.dark-mode .plan-day-list,
+body.dark-mode .plan-day {
+    border-color: #4d4d64;
+}
+
+body.dark-mode .plan-day.current {
+    background: #36365a;
+}
+
+body.dark-mode .plan-day-number,
+body.dark-mode .plan-choice-name {
+    color: #c9b8ff;
+}
+
+body.dark-mode .plan-check input {
+    accent-color: #a78bfa;
+}
+
+body.dark-mode .plan-choice {
+    background: #36365a;
+    border-color: #55557a;
+}
+
+body.dark-mode .plan-day-open:hover,
+body.dark-mode .plan-choice:hover {
+    background: #3d3d5c;
+}
+
+body.dark-mode .plan-day-open:active,
+body.dark-mode .plan-choice:active {
+    background: #4a4a6c;
+}
+
+body.dark-mode .plan-check input:focus-visible,
+body.dark-mode .plan-day-open:focus-visible,
+body.dark-mode .plan-choice:focus-visible {
+    outline-color: #e0e0e0;
 }
 
 body.dark-mode .control-group label {

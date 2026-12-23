@@ -114,8 +114,38 @@
              Start. app.js keeps the button's words in step with the lists
              (updateStartButton). -->
         <section class="start" id="start-panel" aria-label="Start reading">
+            <!-- "Day 4 is done." after the last chapter of a plan day. -->
+            <p class="plan-notice" id="plan-notice" role="status" hidden></p>
             <button id="start-btn" class="start-btn" type="button">Start reading</button>
             <p class="start-note" id="start-note"></p>
+
+            <!-- The reading plan being followed (app.js, "Reading plans").
+                 While one is on, the button above says "Start Day 4" and
+                 this block shows how far along the reader is. Every day of
+                 the plan is listed under "All 30 days", each with a box to
+                 tick it read by hand and a button to put it on Start. The
+                 old plans were a list in the options that only chose which
+                 chapter opened. -->
+            <div class="plan-block" id="plan-block" hidden>
+                <h2 class="plan-name" id="plan-name"></h2>
+                <div class="plan-track" aria-hidden="true"><div class="plan-bar" id="plan-bar"></div></div>
+                <p class="plan-status" id="plan-status"></p>
+                <button type="button" class="btn-reader plan-back" id="plan-back" hidden></button>
+                <details class="options" id="plan-days">
+                    <summary id="plan-days-summary">All days</summary>
+                    <ol class="plan-day-list" id="plan-day-list"></ol>
+                    <div class="plan-actions">
+                        <button type="button" class="btn-reader" id="plan-restart">Start this plan over</button>
+                        <button type="button" class="btn-reader" id="plan-leave">Leave this plan</button>
+                    </div>
+                </details>
+            </div>
+
+            <!-- The plans on offer, shown while none is being followed. -->
+            <details class="options" id="plans">
+                <summary>Follow a reading plan</summary>
+                <div class="plan-choices" id="plan-choices"></div>
+            </details>
 
             <details class="options" id="options">
                 <summary>Choose a book, speed or language</summary>
@@ -169,16 +199,6 @@
                         <label for="version-select">Version:</label>
                         <select id="version-select">
                             <option value="KJV" selected>KJV (King James Version)</option>
-                        </select>
-                    </div>
-
-                    <div class="control-group" id="reading-plan-group">
-                        <label for="reading-plan-select">Reading Plan:</label>
-                        <select id="reading-plan-select">
-                            <option value="">None</option>
-                            <option value="bible-in-year">Bible in a Year</option>
-                            <option value="nt-in-30">New Testament in 30 Days</option>
-                            <option value="psalms-proverbs-month">Psalms & Proverbs in a Month</option>
                         </select>
                     </div>
 
