@@ -23,14 +23,103 @@ const VERSION_LANGUAGE = {
     CUV: 'zh', ALMEIDA: 'pt', SYNODAL: 'ru', RCCV: 'ro', BKR: 'cs'
 };
 
+// Short names for the line under the Start button.
+const VERSION_NAME = {
+    KJV: 'King James Version', ASV: 'American Standard Version', WEB: 'World English Bible',
+    CUV: 'Chinese Union Version', ALMEIDA: 'Almeida', SYNODAL: 'Synodal Translation',
+    RCCV: 'Cornilescu', BKR: 'Bible kralická'
+};
+
+// ---- Words ------------------------------------------------------------------
+// The reader shows a verse one piece at a time. A piece is a word with its
+// punctuation still on it ("beginning," "earth."), because the pauses and the
+// sentence stops are read from that punctuation. Until December 2026 the
+// punctuation was stripped from English words, so every word had the same
+// length of time and there was nothing to pause on.
+
+const HAS_LETTER = /[\p{L}\p{N}]/u;
+// Marks that open something. Standing alone, they belong to the next word.
+const OPENS = /^[(\[{（「『〈«„“‘]+$/u;
+const DASH = /^[-\u2013\u2014\u2500]+$/u; // hyphen, en dash, em dash, box rule
+const ENDS_SENTENCE = /[.!?。！？…﹖]/u;
+const ENDS_CLAUSE = /[,;:，；：、﹐﹔\u2013\u2014\u2500]/u;
+
+// Splits a verse into pieces. A mark that stands alone in the text joins a
+// neighbor, so it never flashes by itself: the Chinese text puts a space
+// around every character and every mark ("起 初 ， 神"), and the Russian and
+// Romanian texts set dashes apart. The broken characters a few of the files
+// carry (U+FFFD and stray control codes) are left out.
+function tokensOf(verseText) {
+    const pieces = verseText.replace(/[\uFFFD\p{Cc}]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+    const words = [];
+    let opening = '';
+    for (const piece of pieces) {
+        if (HAS_LETTER.test(piece)) {
+            words.push(opening + piece);
+            opening = '';
+        } else if (OPENS.test(piece)) {
+            opening += piece;
+        } else if (words.length) {
+            words[words.length - 1] += (DASH.test(piece) ? ' ' : '') + piece;
+        }
+        // A closing mark with no word before it in the verse is dropped.
+    }
+    return words;
+}
+
+// The punctuation on the end of a piece: "," in "void;" is ";", "" in "God".
+function tailOf(word) {
+    const found = word.match(/[^\p{L}\p{N}]+$/u);
+    return found ? found[0] : '';
+}
+
+// How long a piece stays up, as a multiple of a plain word. A reader needs a
+// beat at a comma and a longer one at the end of a sentence, the same as
+// reading aloud. Long words get a little more. prepareText() scales these so
+// the chapter as a whole still runs at the speed chosen (see weightScale).
+function weightOf(word) {
+    const tail = tailOf(word);
+    let weight = 1;
+    if (ENDS_SENTENCE.test(tail)) {
+        weight = 2.2;
+    } else if (ENDS_CLAUSE.test(tail) || tail.includes(' -')) {
+        weight = 1.5;
+    }
+    if ([...word].length - [...tail].length >= 10) {
+        weight += 0.3;
+    }
+    return weight;
+}
+
+// Which letter of a piece is the red one. The eye reads a word fastest from
+// a point a little left of its middle, further in for longer words. The old
+// reader took 35% of the length and centered the whole word, so the red
+// letter landed somewhere new on every word and the eye had to hunt for it.
+// Now the letter is picked here and renderWord() puts it on one fixed line.
+// Punctuation around the word does not count toward its length.
+function pivotOf(word) {
+    const chars = [...word]; // by character, so an accented or Chinese one is one
+    const lead = (word.match(/^[^\p{L}\p{N}]+/u) || [''])[0];
+    const leadLength = [...lead].length;
+    const core = chars.length - leadLength - [...tailOf(word)].length;
+    const into = core <= 1 ? 0 : core <= 5 ? 1 : core <= 9 ? 2 : core <= 13 ? 3 : 4;
+    return { chars, at: Math.min(chars.length - 1, leadLength + into) };
+}
 class BibleSpeedReader {
     constructor() {
         this.currentWords = [];
-        this.currentIndex = 0;
+        this.currentIndex = 0; // the next word to show
+        this.shownIndex = -1; // the word on screen now
         this.isPlaying = false;
         this.timeoutId = null;
         this.advanceId = null; // the wait between one chapter and the next
         this.verseStarts = {}; // verse number -> index of its first word
+        this.verses = []; // { number, start, count } for each verse of the chapter
+        this.weights = []; // how long each word stays up (see weightOf)
+        this.weightScale = 1;
+        this.stops = [0]; // where "back a sentence" can land
+        this.openedAt = 0; // when the reader last opened and closed, to
+        this.closedAt = 0; // drop the second tap of a double tap
         this.currentSpeed = 300;
         this.currentBook = null;
         this.currentChapter = null;
@@ -53,7 +142,6 @@ class BibleSpeedReader {
         this.loadBibleVersion();
         this.populateBooks();
         this.loadStatistics();
-        this.loadLastPosition();
         this.loadDarkMode();
         this.loadPreferences(); // Load after dark mode so font size applies correctly
         this.attachEventListeners();
@@ -61,6 +149,9 @@ class BibleSpeedReader {
         
         // Set mobile default font size
         this.setMobileDefaults();
+
+        // Last, because it fills in the book, chapter and Start button.
+        this.loadLastPosition();
     }
     
     setMobileDefaults() {
@@ -110,48 +201,32 @@ class BibleSpeedReader {
         this.speedSelect = document.getElementById('speed-select');
         this.speedSelectReading = document.getElementById('speed-select-reading');
         this.fontSizeSelect = document.getElementById('font-size-select');
+        this.startPanel = document.getElementById('start-panel');
         this.startBtn = document.getElementById('start-btn');
+        this.startNote = document.getElementById('start-note');
         this.pauseBtn = document.getElementById('pause-btn');
         this.stopBtn = document.getElementById('stop-btn');
-        this.pauseBtnDesktop = document.getElementById('pause-btn-desktop');
-        this.stopBtnDesktop = document.getElementById('stop-btn-desktop');
+        this.backBtn = document.getElementById('back-btn');
+        this.wordStage = document.getElementById('word-display');
         this.wordDisplay = document.getElementById('word');
         this.readerContainer = document.getElementById('reader-container');
         this.progressText = document.getElementById('progress-text');
         this.currentLocation = document.getElementById('current-location');
         this.progressBar = document.getElementById('progress-bar');
+        this.chapterText = document.getElementById('chapter-text');
+        this.chapterTitle = document.getElementById('chapter-title');
+        this.chapterVerses = document.getElementById('chapter-verses');
         this.statsBar = document.getElementById('stats-bar');
         this.statsDisplay = document.getElementById('stats-display');
-        this.continueReadingBtn = document.getElementById('continue-reading-btn');
         this.darkModeToggle = document.getElementById('dark-mode-toggle');
-        this.currentSpeedIndicator = document.getElementById('current-speed-indicator');
-        this.mobilePauseBtn = document.getElementById('mobile-pause-btn');
-        this.mobileStopBtn = document.getElementById('mobile-stop-btn');
         this.focusModeToggle = document.getElementById('focus-mode-toggle');
         this.searchInput = document.getElementById('search-input');
         this.searchBtn = document.getElementById('search-btn');
         this.searchResults = document.getElementById('search-results');
         this.readingPlanSelect = document.getElementById('reading-plan-select');
-        this.readingPlanGroup = document.getElementById('reading-plan-group');
         this.banAsk = document.getElementById('ban-ask');
         this.banAskCount = document.getElementById('ban-ask-count');
 
-        // Initially disable start button
-        this.startBtn.disabled = true;
-        
-        // Set up mobile controls
-        if (this.mobilePauseBtn) {
-            this.mobilePauseBtn.addEventListener('click', () => this.pauseReading());
-        }
-        if (this.mobileStopBtn) {
-            this.mobileStopBtn.addEventListener('click', () => this.stopReading());
-        }
-        
-        // Set up continue reading button
-        if (this.continueReadingBtn) {
-            this.continueReadingBtn.addEventListener('click', () => this.resumeFromLastPosition());
-        }
-        
         // Set up dark mode toggle
         if (this.darkModeToggle) {
             this.darkModeToggle.addEventListener('click', () => this.toggleDarkMode());
@@ -180,8 +255,6 @@ class BibleSpeedReader {
         this.updateVersionOptions(language);
         this.loadBibleVersion();
         this.populateBooks();
-        this.chapterSelect.innerHTML = '<option value="">Select a chapter...</option>';
-        this.startBtn.disabled = true;
         
         // Show message if no data is available
         if (Object.keys(this.bibleData).length === 0) {
@@ -194,12 +267,7 @@ class BibleSpeedReader {
                 'cs': 'Czech'
             };
             
-            // Special message for Chinese - API doesn't support it
-            if (language === 'zh') {
-                alert(`Chinese Bible data is not available yet.\n\nThe bible-api.com service doesn't support Chinese Union Version (CUV).\n\nWe're working on finding an alternative source.\n\nPlease use English (KJV) for now.`);
-            } else {
-                alert(`Bible data for ${languageNames[language] || language} is not yet available. Please use English (KJV) for now.`);
-            }
+            alert(`Bible data for ${languageNames[language] || language} is not yet available. Please use English (KJV) for now.`);
             
             // Reset to English
             this.languageSelect.value = 'en';
@@ -207,6 +275,8 @@ class BibleSpeedReader {
             this.loadBibleVersion();
             this.populateBooks();
         }
+
+        this.selectDefaultChapter();
     }
     
     updateVersionOptions(language) {
@@ -346,9 +416,11 @@ class BibleSpeedReader {
         // Books are now available via the dropdown
     }
     
+    // Fills the book list. There is no "Select a book..." line any more: a
+    // book and a chapter are always chosen (selectDefaultChapter), so the
+    // Start button always has something to open.
     populateBooks() {
-        // Clear existing options except the first one
-        this.bookSelect.innerHTML = '<option value="">Select a book...</option>';
+        this.bookSelect.innerHTML = '';
         
         // Store all books with data for auto-progression
         this.allBooks = [];
@@ -363,7 +435,7 @@ class BibleSpeedReader {
             const hasChapters = chapters.length > 0;
             
             if (hasChapters) {
-                option.textContent = `${bookName} (${chapters.length} chapters)`;
+                option.textContent = `${bookName} (${chapters.length} ${chapters.length === 1 ? 'chapter' : 'chapters'})`;
                 this.allBooks.push(bookName);
             } else {
                 option.textContent = `${bookName} (no data)`;
@@ -388,15 +460,31 @@ class BibleSpeedReader {
             });
         }
         this.fontSizeSelect.addEventListener('change', () => this.onFontSizeChange());
-        this.startBtn.addEventListener('click', () => this.startReading());
+        this.startBtn.addEventListener('click', () => this.startFromButton());
         this.pauseBtn.addEventListener('click', () => this.pauseReading());
         this.stopBtn.addEventListener('click', () => this.stopReading());
-        if (this.pauseBtnDesktop) {
-            this.pauseBtnDesktop.addEventListener('click', () => this.pauseReading());
-        }
-        if (this.stopBtnDesktop) {
-            this.stopBtnDesktop.addEventListener('click', () => this.stopReading());
-        }
+        this.backBtn.addEventListener('click', () => this.backSentence());
+        // Tapping the word itself pauses and resumes. On a phone the word is
+        // the biggest thing on the screen and the easiest to hit.
+        this.wordStage.addEventListener('click', () => this.pauseReading());
+        // A double tap on Start lands its second tap on the reader, which
+        // has just taken the button's place: on a phone, right on the word,
+        // so the reader opened and paused at once. Taps in the reader's
+        // first half second are dropped here, before any button sees them.
+        // startFromButton() does the same for a double tap on Stop.
+        this.readerContainer.addEventListener('click', (e) => {
+            if (Date.now() - this.openedAt < 500) {
+                e.stopPropagation();
+                e.preventDefault();
+            }
+        }, true);
+        // One listener for every verse of the chapter shown on pause.
+        this.chapterVerses.addEventListener('click', (e) => {
+            const verse = e.target.closest('.verse');
+            if (verse) {
+                this.seekTo(parseInt(verse.dataset.start), true);
+            }
+        });
         if (this.focusModeToggle) {
             this.focusModeToggle.addEventListener('click', () => this.toggleFocusMode());
         }
@@ -430,10 +518,12 @@ class BibleSpeedReader {
         }
     }
     
+    // The size goes on as a custom property, and styles.css works the real
+    // size out from it (smaller on a phone, and smaller again for a word too
+    // long for its line, see renderWord).
     onFontSizeChange() {
-        const fontSize = this.fontSizeSelect.value + 'rem';
         if (this.wordDisplay) {
-            this.wordDisplay.style.fontSize = fontSize;
+            this.wordDisplay.style.setProperty('--word-size', this.fontSizeSelect.value + 'rem');
         }
         // Save preference
         store.set('bibleReader_fontSize', this.fontSizeSelect.value);
@@ -441,14 +531,24 @@ class BibleSpeedReader {
     
     // Keyboard shortcuts
     setupKeyboardShortcuts() {
+        const typing = (e) => e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA';
+
         document.addEventListener('keydown', (e) => {
             // Don't trigger shortcuts when typing in inputs
-            if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') {
+            if (typing(e)) {
                 return;
             }
 
             // The reader is open while a chapter is loaded, playing or paused.
             const readerOpen = this.isPlaying || this.currentWords.length > 0;
+
+            // A key held down repeats. Held Space flipped pause on and off
+            // many times a second, and held Enter on Start went on to press
+            // Pause, which takes the keyboard once the reader opens.
+            if (e.repeat && (e.key === ' ' || e.key === 'Enter') && (readerOpen || e.target.tagName === 'BUTTON')) {
+                e.preventDefault();
+                return;
+            }
 
             switch(e.key) {
                 case ' ': // Spacebar - Pause/Resume
@@ -456,8 +556,8 @@ class BibleSpeedReader {
                     e.preventDefault();
                     this.pauseReading();
                     break;
-                // The arrows change speed only while the reader is open. With
-                // it closed they belong to the page, so it scrolls as usual.
+                // The arrows work only while the reader is open. With it
+                // closed they belong to the page, so it scrolls as usual.
                 case 'ArrowUp': // Increase speed
                     if (!readerOpen) return;
                     e.preventDefault();
@@ -468,15 +568,17 @@ class BibleSpeedReader {
                     e.preventDefault();
                     this.adjustSpeed(-100);
                     break;
-                case 'ArrowLeft': // Decrease speed
+                // Left and right used to change the speed too, the same as up
+                // and down. They now step through the text.
+                case 'ArrowLeft': // Back a sentence
                     if (!readerOpen) return;
                     e.preventDefault();
-                    this.adjustSpeed(-50);
+                    this.backSentence();
                     break;
-                case 'ArrowRight': // Increase speed
+                case 'ArrowRight': // On to the next sentence
                     if (!readerOpen) return;
                     e.preventDefault();
-                    this.adjustSpeed(50);
+                    this.forwardSentence();
                     break;
                 case 'Escape': // Stop reading
                     e.preventDefault();
@@ -496,6 +598,26 @@ class BibleSpeedReader {
                         this.toggleFocusMode();
                     }
                     break;
+            }
+        });
+
+        // A reader who switches to another app or tab is not reading. The
+        // browser slows timers in a hidden page but does not stop them, so
+        // the words kept going unseen. Pause instead, and they come back to
+        // the word they left on with the chapter under it.
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && this.isPlaying) {
+                this.pauseReading();
+            }
+        });
+
+        // Space on a focused button also presses that button when the key
+        // comes up. The keydown above has already paused or resumed, so the
+        // press would undo it. Chrome drops the press once keydown is
+        // cancelled; cancelling keyup as well covers browsers that do not.
+        document.addEventListener('keyup', (e) => {
+            if (e.key === ' ' && !typing(e) && this.currentWords.length > 0) {
+                e.preventDefault();
             }
         });
     }
@@ -530,10 +652,7 @@ class BibleSpeedReader {
         
         // Repopulate books for new version
         this.populateBooks();
-        
-        // Clear chapter selection
-        this.chapterSelect.innerHTML = '<option value="">Select a chapter...</option>';
-        this.startBtn.disabled = true;
+        this.selectDefaultChapter();
     }
     
     onSpeedChange() {
@@ -546,80 +665,187 @@ class BibleSpeedReader {
         // Update current speed immediately if reading is active or paused
         if (this.isPlaying || this.currentWords.length > 0) {
             this.currentSpeed = newSpeed;
-            console.log('Speed changed to:', newSpeed, 'WPM');
             // If currently playing, the next word will use the new speed
             // If paused, it will use the new speed when resumed
         }
-        this.updateSpeedIndicator();
+        this.updateStartButton();
     }
     
-    updateSpeedIndicator() {
-        if (this.currentSpeedIndicator) {
-            if (this.isPlaying || this.currentWords.length > 0) {
-                this.currentSpeedIndicator.textContent = `⚡ ${this.currentSpeed} WPM`;
-                this.currentSpeedIndicator.style.display = 'inline-block';
-            } else {
-                this.currentSpeedIndicator.style.display = 'none';
-            }
-        }
-    }
-    
+    // Fills the chapter list for the chosen book and picks its first
+    // chapter. Callers that want another chapter set it afterwards.
     onBookChange() {
         const bookName = this.bookSelect.value;
-        console.log('Book selected:', bookName);
-        this.chapterSelect.innerHTML = '<option value="">Select a chapter...</option>';
-        this.startBtn.disabled = true; // Disable start button until chapter is selected
+        this.chapterSelect.innerHTML = '';
         
-        if (!bookName) {
-            return;
-        }
+        const chapters = bookName && this.bibleData[bookName] ? Object.keys(this.bibleData[bookName]) : [];
         
-        if (!this.bibleData[bookName]) {
-            console.error('Book not found in bibleData:', bookName);
+        // Sort chapters numerically
+        chapters.sort((a, b) => parseInt(a) - parseInt(b));
+        chapters.forEach(chapterNum => {
             const option = document.createElement('option');
-            option.value = '';
-            option.textContent = 'Book not found in data';
-            option.disabled = true;
+            option.value = chapterNum;
+            option.textContent = `Chapter ${chapterNum}`;
             this.chapterSelect.appendChild(option);
-            return;
-        }
+        });
         
-        const chapters = Object.keys(this.bibleData[bookName]);
-        console.log('Chapters found for', bookName, ':', chapters.length, chapters);
-        
-        if (chapters.length === 0) {
-            // Show message if no chapters available
-            const option = document.createElement('option');
-            option.value = '';
-            option.textContent = 'No chapters available for this book';
-            option.disabled = true;
-            this.chapterSelect.appendChild(option);
-        } else {
-            // Sort chapters numerically
-            chapters.sort((a, b) => parseInt(a) - parseInt(b));
-            chapters.forEach(chapterNum => {
-                const option = document.createElement('option');
-                option.value = chapterNum;
-                option.textContent = `Chapter ${chapterNum}`;
-                this.chapterSelect.appendChild(option);
-            });
-            console.log('Added', chapters.length, 'chapters to dropdown');
-        }
+        this.updateStartButton();
     }
     
     onChapterChange() {
-        // Enable start button if both book and chapter are selected
+        this.updateStartButton();
+    }
+
+    // ---- The opening screen --------------------------------------------------
+    // The page opens on one button. The book and chapter lists always hold
+    // the chapter that button will open, so the button and the lists under
+    // "Choose a book, speed or language" can never disagree. Until December
+    // 2026 the page opened on eight empty fields and a greyed-out Start.
+
+    // The reader's saved place, worked out for the Bible now loaded, or null
+    // when there is none for this Bible. A place saved at the end of a
+    // chapter (they stopped on "Chapter Complete") comes back as the start of
+    // the next chapter.
+    savedPlace() {
+        let saved = null;
+        try {
+            saved = JSON.parse(store.get('bibleReader_lastPosition') || 'null');
+        } catch (e) {
+            saved = null;
+        }
+        if (!saved || saved.version !== this.currentVersion) {
+            return null;
+        }
+        const built = this.buildChapter(saved.book, saved.chapter);
+        if (!built) {
+            return null;
+        }
+
+        let wordIndex = parseInt(saved.wordIndex) || 0;
+        // A place saved before punctuation was kept counted the words the
+        // old way, where a mark standing alone was a word of its own. That
+        // only matters in the texts that set marks apart (the Chinese most of
+        // all, where a sixth of the pieces were marks), and there the old
+        // count is spread evenly enough that scaling it lands within a few
+        // words. The KJV has no such marks, so its old counts are still right.
+        if (saved.counted !== 2 && saved.version !== 'KJV') {
+            const chapter = this.bibleData[saved.book][saved.chapter];
+            const oldTotal = Object.values(chapter).reduce((sum, text) => sum + String(text).trim().split(/\s+/).length, 0);
+            if (oldTotal > 0) {
+                wordIndex = Math.floor(wordIndex * built.words.length / oldTotal);
+            }
+        }
+
+        if (wordIndex >= built.words.length) {
+            const next = this.chapterAfter(saved.book, saved.chapter);
+            if (next) {
+                return { book: next.book, chapter: next.chapter, wordIndex: 0, speed: saved.speed, resumes: true };
+            }
+            wordIndex = 0;
+        }
+        return { book: saved.book, chapter: saved.chapter, wordIndex, speed: saved.speed, resumes: wordIndex > 0 };
+    }
+
+    // Puts the lists on the chapter the reader would want next: their saved
+    // place if they have one in this Bible, or the first chapter of the
+    // first book. Runs on load, after Stop, and when the language or version
+    // changes.
+    selectDefaultChapter() {
+        const place = this.savedPlace();
+        const book = place ? place.book : this.allBooks[0];
+        if (book) {
+            this.bookSelect.value = book;
+            this.onBookChange();
+            if (place) {
+                this.chapterSelect.value = place.chapter;
+            }
+        }
+        this.updateStartButton();
+    }
+
+    // "Continue John 3" when the lists sit on the saved place, "Start John 4"
+    // for any other chapter.
+    updateStartButton() {
+        if (!this.startBtn) return;
         const book = this.bookSelect.value;
         const chapter = this.chapterSelect.value;
+        const place = this.savedPlace();
+        const resuming = !!place && place.resumes && place.book === book && place.chapter === chapter;
+
         this.startBtn.disabled = !(book && chapter);
+        this.startBtn.textContent = book && chapter
+            ? `${resuming ? 'Continue' : 'Start'} ${book} ${chapter}`
+            : 'Start reading';
+        if (this.startNote) {
+            this.startNote.textContent = `${VERSION_NAME[this.currentVersion] || this.currentVersion}, ${this.speedSelect.value} words a minute`;
+        }
+    }
+
+    // The Start button. Opens the chapter in the lists. If that is the saved
+    // place, reading picks up at the start of the sentence they stopped in:
+    // dropped into the middle of a sentence at speed, nobody knows where
+    // they are.
+    startFromButton() {
+        // A second tap, or Enter held down, must not start a second reader.
+        // Nor may the second tap of a double tap on Stop start a new one.
+        if (this.isPlaying || this.currentWords.length > 0 || Date.now() - this.closedAt < 500) {
+            return;
+        }
+        const book = this.bookSelect.value;
+        const chapter = this.chapterSelect.value;
+        if (!book || !chapter) {
+            return;
+        }
+        const place = this.savedPlace();
+        const resuming = !!place && place.book === book && place.chapter === chapter;
+
+        this.currentBook = book;
+        this.currentChapter = chapter;
+        this.currentIndex = 0;
+        if (!this.prepareText()) {
+            this.currentBook = null;
+            this.currentChapter = null;
+            this.currentWords = [];
+            return;
+        }
+
+        let alreadyRead = 0;
+        if (resuming && place.wordIndex > 0) {
+            alreadyRead = Math.min(place.wordIndex, this.currentWords.length - 1);
+            this.currentIndex = this.stopAtOrBefore(alreadyRead);
+        }
+        // startReading(true) keeps the book, chapter and word set above.
+        this.startReading(true);
+        // The words between the sentence start and the saved place were
+        // counted the first time through.
+        this.wordsCountedThisChapter = Math.max(this.wordsCountedThisChapter, alreadyRead);
+    }
+    
+    // The words of a chapter, and where each verse begins. null when the
+    // Bible now loaded has no such chapter.
+    buildChapter(bookName, chapterNum) {
+        const chapter = this.bibleData[bookName] && this.bibleData[bookName][chapterNum];
+        if (!chapter) {
+            return null;
+        }
+        const words = [];
+        const verses = [];
+        Object.keys(chapter).sort((a, b) => parseInt(a) - parseInt(b)).forEach(verseNum => {
+            const verseText = chapter[verseNum];
+            if (verseText && typeof verseText === 'string') {
+                const tokens = tokensOf(verseText);
+                if (tokens.length > 0) {
+                    verses.push({ number: verseNum, start: words.length, count: tokens.length });
+                    words.push(...tokens);
+                }
+            }
+        });
+        return { words, verses };
     }
     
     prepareText() {
         // Use current book/chapter if set (for resume), otherwise use select values
         const bookName = this.currentBook || this.bookSelect.value;
         const chapterNum = this.currentChapter || this.chapterSelect.value;
-        
-        console.log('Preparing text for:', bookName, 'Chapter', chapterNum);
         
         if (!bookName || !chapterNum) {
             console.error('Missing book or chapter');
@@ -633,57 +859,59 @@ class BibleSpeedReader {
             return false;
         }
         
-        if (!this.bibleData[bookName][chapterNum]) {
+        const built = this.buildChapter(bookName, chapterNum);
+        if (!built) {
             console.error('Chapter not found:', bookName, chapterNum);
             alert(`Chapter ${chapterNum} not found for ${bookName}.`);
             return false;
         }
         
-        // Get the chapter text
-        const chapter = this.bibleData[bookName][chapterNum];
-        console.log('Chapter data:', Object.keys(chapter).length, 'verses');
-        
-        // Split a verse into words, clean up, and filter empty strings
-        // For non-ASCII languages (Chinese, Russian, etc.), preserve all characters
-        // For ASCII languages, clean punctuation but preserve apostrophes and hyphens
-        const wordsOf = verseText => verseText
-            .replace(/\n/g, ' ')
-            .trim()
-            .split(/\s+/)
-            .filter(word => word.length > 0)
-            .map(word => {
-                // Check if word contains non-ASCII characters (Chinese, Russian, etc.)
-                const hasNonASCII = /[^\x00-\x7F]/.test(word);
-                if (hasNonASCII) {
-                    // For non-ASCII languages, preserve all characters (just trim)
-                    return word.trim();
-                } else {
-                    // For ASCII languages, clean punctuation but preserve apostrophes and hyphens
-                    return word.replace(/[^\w\s'-]/g, '');
-                }
-            })
-            .filter(word => word.length > 0); // Filter out any empty strings after cleaning
-
-        // The chapter is built verse by verse so each verse's first word is
-        // known. jumpToVerse() starts a search result on that word.
-        this.currentWords = [];
-        this.verseStarts = {};
-        Object.keys(chapter).sort((a, b) => parseInt(a) - parseInt(b)).forEach(verseNum => {
-            const verseText = chapter[verseNum];
-            if (verseText && typeof verseText === 'string') {
-                this.verseStarts[verseNum] = this.currentWords.length;
-                this.currentWords.push(...wordsOf(verseText));
-            }
-        });
-
-        console.log('Total words:', this.currentWords.length);
-        
-        if (this.currentWords.length === 0) {
+        if (built.words.length === 0) {
             alert('No text found for this chapter.');
             return false;
         }
-        
+
+        this.currentWords = built.words;
+        this.verses = built.verses;
+        this.shownIndex = -1;
+        // jumpToVerse() starts a search result on its verse's first word.
+        this.verseStarts = {};
+        built.verses.forEach(verse => {
+            this.verseStarts[verse.number] = verse.start;
+        });
+
+        // How long each word stays up. The pauses are paid for by the plain
+        // words: the weights are scaled so they average 1 over the chapter,
+        // which keeps "900 words a minute" true for the chapter as a whole.
+        // The 30-day plan page counts its minutes a day from that speed.
+        this.weights = built.words.map(weightOf);
+        const totalWeight = this.weights.reduce((sum, weight) => sum + weight, 0);
+        this.weightScale = built.words.length / totalWeight;
+
+        // Where "back a sentence" can land: the word after each full stop,
+        // question mark or exclamation mark. Some KJV sentences run for
+        // hundreds of words (the longest is 469), and going back to the top
+        // of one of those is no help, so a sentence that has run 40 words
+        // also stops at the next verse.
+        const verseStartsAt = new Set(built.verses.map(verse => verse.start));
+        this.stops = [0];
+        for (let i = 1; i < built.words.length; i++) {
+            const sinceStop = i - this.stops[this.stops.length - 1];
+            if (ENDS_SENTENCE.test(tailOf(built.words[i - 1])) || (verseStartsAt.has(i) && sinceStop >= 40)) {
+                this.stops.push(i);
+            }
+        }
+
         return true;
+    }
+
+    // The last stop at or before a word.
+    stopAtOrBefore(index) {
+        let found = this.stops.length - 1;
+        while (found > 0 && this.stops[found] > index) {
+            found--;
+        }
+        return this.stops[found];
     }
     
     startReading(resumeFromSaved = false) {
@@ -715,9 +943,10 @@ class BibleSpeedReader {
             return;
         }
         
-        // A saved place at the end of a chapter means they stopped on
-        // "Chapter Complete". Open the next chapter; this used to start the
-        // finished one over from its first word.
+        // A place at the end of a chapter means they stopped on "Chapter
+        // Complete". Open the next chapter; this used to start the finished
+        // one over from its first word. savedPlace() already does this for
+        // the Start button, so this is the safety net for any other caller.
         if (resumeFromSaved && this.currentIndex >= this.currentWords.length) {
             this.currentIndex = 0;
             const next = this.getNextChapter();
@@ -736,7 +965,7 @@ class BibleSpeedReader {
             }
         }
 
-        this.currentSpeed = parseInt(this.speedSelect.value);
+        this.currentSpeed = parseInt(this.speedSelect.value) || 300;
         this.isPlaying = true;
 
         // Reset chapter tracking. Words before the starting point are not
@@ -755,81 +984,28 @@ class BibleSpeedReader {
         // Save current position
         this.saveLastPosition();
         
-        // Hide continue reading button
-        if (this.continueReadingBtn) {
-            this.continueReadingBtn.style.display = 'none';
-        }
-        
-        // Hide controls panel on mobile when reading starts
-        const controlsPanel = document.querySelector('.controls');
-        if (controlsPanel) {
-            controlsPanel.style.display = 'none';
-        }
-        
-        // Show reader container and hide/show appropriate buttons
+        // Swap the opening screen for the reader. The `reading` class on the
+        // body hides the plan link and the stats line too (styles.css): a
+        // speed reader only works on a still page, and the stats line used to
+        // tick over every second right above the word.
+        this.openedAt = Date.now();
+        this.startPanel.hidden = true;
+        document.body.classList.add('reading');
         this.readerContainer.style.display = 'flex';
         this.readerContainer.classList.add('active');
-        this.startBtn.style.display = 'none';
-        this.pauseBtn.style.display = 'inline-block';
-        this.stopBtn.style.display = 'inline-block';
-        
-        // Show desktop controls in reader container (only on desktop)
-        const desktopControlsTop = document.getElementById('desktop-controls-top');
-        const mobileControlsTop = document.getElementById('mobile-controls-top');
-        const isMobile = window.innerWidth <= 768;
-        
-        if (isMobile) {
-            // Show mobile controls on mobile
-            if (mobileControlsTop) {
-                mobileControlsTop.style.display = 'flex';
-            }
-            if (this.mobilePauseBtn) {
-                this.mobilePauseBtn.style.display = 'flex';
-                this.mobilePauseBtn.textContent = 'Pause';
-            }
-            if (this.mobileStopBtn) {
-                this.mobileStopBtn.style.display = 'flex';
-            }
-            // Hide desktop controls on mobile
-            if (desktopControlsTop) {
-                desktopControlsTop.style.display = 'none';
-            }
-        } else {
-            // Show desktop controls on desktop
-            if (desktopControlsTop) {
-                desktopControlsTop.style.display = 'flex';
-            }
-            if (this.pauseBtnDesktop) {
-                this.pauseBtnDesktop.style.display = 'inline-block';
-                this.pauseBtnDesktop.textContent = 'Pause';
-            }
-            if (this.stopBtnDesktop) {
-                this.stopBtnDesktop.style.display = 'inline-block';
-            }
-            // Hide mobile controls on desktop
-            if (mobileControlsTop) {
-                mobileControlsTop.style.display = 'none';
-            }
-        }
+        this.readerContainer.classList.remove('paused');
+        this.pauseBtn.textContent = 'Pause';
+        this.hideChapterText();
         
         // Disable book/chapter controls during reading, but allow speed changes
         this.bookSelect.disabled = true;
         this.chapterSelect.disabled = true;
-        // Speed select stays enabled so user can change speed while paused
-        
-        // Show reading speed control and sync it
-        const readingControls = document.getElementById('reading-controls');
-        if (readingControls) {
-            readingControls.style.display = 'flex';
-        }
         if (this.speedSelectReading) {
             this.speedSelectReading.value = this.currentSpeed;
-            this.speedSelectReading.disabled = false;
         }
         
         // Update stats display
         this.updateStatsDisplay();
-        this.updateSpeedIndicator();
         
         // Set up periodic stats updates while reading
         this.startStatsUpdateInterval();
@@ -840,6 +1016,11 @@ class BibleSpeedReader {
             this.readerContainer.style.transition = 'opacity 0.5s ease';
             this.readerContainer.style.opacity = '1';
         }, 10);
+
+        // The button that was pressed is hidden now. Put the keyboard on
+        // Pause, and bring the reader to the top of the screen.
+        window.scrollTo(0, 0);
+        this.pauseBtn.focus({ preventScroll: true });
         
         this.displayNextWord();
     }
@@ -860,51 +1041,38 @@ class BibleSpeedReader {
         }, 1000);
     }
     
+    // The chapter after a given one: the next in its book, or the first
+    // chapter of the next book. null after the last chapter of the last book.
+    chapterAfter(book, chapter) {
+        const bookData = this.bibleData[book];
+        if (!bookData) {
+            return null;
+        }
+        
+        const nextChapterStr = (parseInt(chapter) + 1).toString();
+        if (bookData[nextChapterStr]) {
+            return { book, chapter: nextChapterStr };
+        }
+        
+        // No more chapters in this book, find the next book
+        const bookIndex = this.allBooks.indexOf(book);
+        if (bookIndex >= 0 && bookIndex < this.allBooks.length - 1) {
+            const nextBook = this.allBooks[bookIndex + 1];
+            const chapters = Object.keys(this.bibleData[nextBook] || {}).sort((a, b) => parseInt(a) - parseInt(b));
+            if (chapters.length > 0) {
+                return { book: nextBook, chapter: chapters[0] };
+            }
+        }
+        
+        return null;
+    }
+
     // Get next chapter, or next book if no more chapters
     getNextChapter() {
         if (!this.currentBook || !this.currentChapter) {
             return null;
         }
-        
-        const currentChapterNum = parseInt(this.currentChapter);
-        const bookData = this.bibleData[this.currentBook];
-        
-        if (!bookData) {
-            return null;
-        }
-        
-        // Check if there's a next chapter in the current book
-        const nextChapterNum = currentChapterNum + 1;
-        const nextChapterStr = nextChapterNum.toString();
-        
-        if (bookData[nextChapterStr]) {
-            // Next chapter exists in current book
-            return {
-                book: this.currentBook,
-                chapter: nextChapterStr
-            };
-        }
-        
-        // No more chapters in current book, find next book
-        const currentBookIndex = this.allBooks.indexOf(this.currentBook);
-        if (currentBookIndex >= 0 && currentBookIndex < this.allBooks.length - 1) {
-            const nextBook = this.allBooks[currentBookIndex + 1];
-            const nextBookData = this.bibleData[nextBook];
-            
-            if (nextBookData) {
-                // Get first chapter of next book
-                const chapters = Object.keys(nextBookData).sort((a, b) => parseInt(a) - parseInt(b));
-                if (chapters.length > 0) {
-                    return {
-                        book: nextBook,
-                        chapter: chapters[0]
-                    };
-                }
-            }
-        }
-        
-        // No more chapters or books
-        return null;
+        return this.chapterAfter(this.currentBook, this.currentChapter);
     }
     
     // Automatically continue to next chapter
@@ -941,6 +1109,17 @@ class BibleSpeedReader {
         // Prepare and continue reading
         if (this.prepareText()) {
             this.currentIndex = 0;
+
+            // The last word of the old chapter is still up. Clear it, and
+            // if they paused during "Chapter Complete", swap the chapter
+            // text under the word for the new chapter's.
+            this.wordDisplay.textContent = '';
+            this.currentLocation.textContent = `${this.currentBook} ${this.currentChapter}`;
+            this.progressText.textContent = `0 / ${this.currentWords.length} words`;
+            this.progressBar.style.width = '0%';
+            if (!this.isPlaying) {
+                this.showChapterText();
+            }
             
             // Smooth transition to next chapter
             this.readerContainer.style.opacity = '0.7';
@@ -948,10 +1127,10 @@ class BibleSpeedReader {
             // Small pause before next chapter (500ms transition)
             this.advanceId = setTimeout(() => {
                 this.advanceId = null;
+                this.readerContainer.style.transition = 'opacity 0.5s ease';
+                this.readerContainer.style.opacity = '1';
                 // timeoutId is set when Resume already started the words.
                 if (this.isPlaying && !this.timeoutId) {
-                    this.readerContainer.style.transition = 'opacity 0.5s ease';
-                    this.readerContainer.style.opacity = '1';
                     this.displayNextWord();
                 }
             }, 500);
@@ -962,34 +1141,55 @@ class BibleSpeedReader {
         }
     }
     
-    // Calculate Optimal Recognition Point (ORP) - the letter to highlight in red
-    getORPIndex(word) {
-        if (word.length <= 1) return 0;
-        if (word.length <= 3) return 1; // For short words, highlight 2nd letter
-        // For longer words, highlight around 30-40% into the word
-        return Math.floor(word.length * 0.35);
-    }
-    
-    // Format word with red letter at ORP
-    formatWordWithORP(word) {
-        if (!word || word.length === 0) {
-            console.warn('Empty word passed to formatWordWithORP');
-            return word;
+    // Puts one word on screen with its red letter on the fixed line.
+    //
+    // The word is three pieces: the letters before the red one, the red one,
+    // and the letters after. The red letter is centered on the line (the
+    // --pivot mark in styles.css) and the other two hang off its left and
+    // right edges, so the letter the eye rests on does not move from word to
+    // word. The three sit in reading order in the page, so the word still
+    // reads as one word to anything that reads the text.
+    renderWord(index) {
+        const word = this.currentWords[index];
+        const { chars, at } = pivotOf(word);
+
+        const pivot = document.createElement('span');
+        pivot.className = 'word-pivot';
+        const before = document.createElement('span');
+        before.className = 'word-before';
+        before.textContent = chars.slice(0, at).join('');
+        const after = document.createElement('span');
+        after.className = 'word-after';
+        after.textContent = chars.slice(at + 1).join('');
+        pivot.append(before, chars[at], after);
+
+        this.wordDisplay.textContent = '';
+        this.wordDisplay.style.setProperty('--fit', '1');
+        this.wordDisplay.appendChild(pivot);
+
+        // A long word can run off either side of a phone ("Mahershalalhashbaz"
+        // is 18 letters). The old reader broke such a word across two lines.
+        // This one measures it and shrinks that one word to fit.
+        const stage = this.wordDisplay.getBoundingClientRect();
+        const letter = pivot.getBoundingClientRect();
+        const over = Math.max(
+            before.offsetWidth / Math.max(1, letter.left - stage.left),
+            after.offsetWidth / Math.max(1, stage.right - letter.right)
+        );
+        if (over > 1) {
+            this.wordDisplay.style.setProperty('--fit', (0.97 / over).toFixed(3));
         }
-        
-        const orpIndex = this.getORPIndex(word);
-        const before = word.substring(0, orpIndex);
-        const letter = word[orpIndex];
-        const after = word.substring(orpIndex + 1);
-        
-        if (!letter) {
-            console.warn('No letter at ORP index', orpIndex, 'for word:', word);
-            return word;
+
+        this.shownIndex = index;
+
+        // Update progress and location
+        this.progressText.textContent = `${index + 1} / ${this.currentWords.length} words`;
+        if (this.currentBook && this.currentChapter) {
+            this.currentLocation.textContent = `${this.currentBook} ${this.currentChapter}`;
         }
-        
-        // Use inline styles to ensure the red letter is always visible
-        const formatted = `${before}<span style="color: #ff0000 !important; font-weight: 800 !important; text-shadow: 0 0 15px rgba(255, 0, 0, 0.8), 0 0 30px rgba(255, 0, 0, 0.4); font-size: 1.1em;">${letter}</span>${after}`;
-        return formatted;
+        if (this.progressBar) {
+            this.progressBar.style.width = `${((index + 1) / this.currentWords.length) * 100}%`;
+        }
     }
     
     displayNextWord() {
@@ -1022,7 +1222,6 @@ class BibleSpeedReader {
             // that, pressing Stop during "Chapter Complete" let this fire
             // on a closed reader and announce "Reading complete! You have
             // finished all available chapters."
-            console.log('Chapter finished, continuing to next chapter...');
             this.advanceId = setTimeout(() => {
                 this.advanceId = null;
                 this.continueToNextChapter();
@@ -1037,47 +1236,7 @@ class BibleSpeedReader {
             return;
         }
         
-        const word = this.currentWords[this.currentIndex];
-        
-        // Create word with red letter using DOM elements instead of innerHTML
-        this.wordDisplay.innerHTML = ''; // Clear first
-        
-        const orpIndex = this.getORPIndex(word);
-        const before = word.substring(0, orpIndex);
-        const letter = word[orpIndex];
-        const after = word.substring(orpIndex + 1);
-        
-        // Create text nodes and span for red letter
-        if (before) {
-            this.wordDisplay.appendChild(document.createTextNode(before));
-        }
-        
-        const redLetterSpan = document.createElement('span');
-        redLetterSpan.textContent = letter;
-        redLetterSpan.style.color = '#cc0000'; // Darker, more muted red
-        redLetterSpan.style.fontWeight = '700'; // Slightly less bold
-        redLetterSpan.style.textShadow = 'none'; // No glow at all
-        redLetterSpan.style.fontSize = '1.05em'; // Slightly less prominent
-        this.wordDisplay.appendChild(redLetterSpan);
-        
-        if (after) {
-            this.wordDisplay.appendChild(document.createTextNode(after));
-        }
-        
-        // Update progress and location
-        const progressPercent = this.currentWords.length > 0 
-            ? ((this.currentIndex + 1) / this.currentWords.length) * 100 
-            : 0;
-        
-        this.progressText.textContent = `${this.currentIndex + 1} / ${this.currentWords.length} words`;
-        if (this.currentBook && this.currentChapter) {
-            this.currentLocation.textContent = `${this.currentBook} ${this.currentChapter}`;
-        }
-        
-        // Update progress bar
-        if (this.progressBar) {
-            this.progressBar.style.width = `${progressPercent}%`;
-        }
+        this.renderWord(this.currentIndex);
         
         // Update statistics every word (for real-time word counting)
         this.updateStatistics();
@@ -1089,18 +1248,158 @@ class BibleSpeedReader {
             this.updateStatsDisplay();
         }
         
-        // Calculate time per word in milliseconds
-        const timePerWord = (60 * 1000) / this.currentSpeed;
+        // How long this word stays up: the plain time for the speed, made
+        // longer at a comma or a full stop (see weightOf and weightScale).
+        const timeForWord = (60 * 1000 / this.currentSpeed) * this.weights[this.currentIndex] * this.weightScale;
         
         this.currentIndex++;
         
         // Schedule next word
         this.timeoutId = setTimeout(() => {
             this.displayNextWord();
-        }, timePerWord);
+        }, timeForWord);
+    }
+
+    // ---- Catching what was missed --------------------------------------------
+    // Three ways back into the text: Back a sentence (the button and the
+    // left arrow), the whole chapter shown under the word while paused, and
+    // tapping a verse there to pick up from it.
+
+    // Moves the reader to a word in this chapter. Playing, it reads on from
+    // there. Paused, it shows that word and waits.
+    seekTo(index, fromVerseTap = false) {
+        if (this.currentWords.length === 0 || isNaN(index)) {
+            return;
+        }
+        index = Math.max(0, Math.min(this.currentWords.length - 1, index));
+
+        if (this.timeoutId) {
+            clearTimeout(this.timeoutId);
+            this.timeoutId = null;
+        }
+        // Going back during "Chapter Complete" stays in this chapter.
+        if (this.advanceId) {
+            clearTimeout(this.advanceId);
+            this.advanceId = null;
+            this.readerContainer.style.opacity = '1';
+        }
+
+        this.currentIndex = index;
+        // Words skipped over are not counted as read, and words read twice
+        // are counted once: updateStatistics() counts a word only when it is
+        // one past this mark, so the mark only ever moves forward.
+        if (index > this.wordsCountedThisChapter) {
+            this.wordsCountedThisChapter = index;
+        }
+
+        if (this.isPlaying) {
+            this.displayNextWord();
+        } else {
+            // currentIndex stays on this word, so Resume shows it again and
+            // reads on.
+            this.renderWord(index);
+            this.saveLastPosition();
+            this.showChapterText(fromVerseTap);
+        }
+    }
+
+    // Back to the start of the sentence on screen. Pressed again, or pressed
+    // in the first moment of a sentence (about a second's worth of words at
+    // the current speed), it goes to the sentence before: by the time a
+    // reader notices they lost the thread and reaches the button, the
+    // sentence they lost has usually just ended.
+    backSentence() {
+        if (this.currentWords.length === 0) {
+            return;
+        }
+        const shown = Math.max(0, this.shownIndex);
+        const justStarted = Math.max(3, Math.round((this.currentSpeed / 60) * 0.8));
+        let target = this.stopAtOrBefore(shown);
+        if (shown - target < justStarted && target > 0) {
+            target = this.stopAtOrBefore(target - 1);
+        }
+        this.seekTo(target);
+    }
+
+    // On to the start of the next sentence (the right arrow).
+    forwardSentence() {
+        const shown = Math.max(0, this.shownIndex);
+        const next = this.stops.find(stop => stop > shown);
+        if (next !== undefined) {
+            this.seekTo(next);
+        }
+    }
+
+    // The chapter under the word while the reader is paused, a verse to a
+    // line, with the word on screen marked. Each verse is a button: tapping
+    // one moves the reader to its first word.
+    showChapterText(focusCurrentVerse = false) {
+        if (!this.chapterText || this.verses.length === 0) {
+            return;
+        }
+        // Chinese is written without spaces between words.
+        const joiner = this.currentLanguage === 'zh' ? '' : ' ';
+        const shown = Math.max(0, this.shownIndex);
+
+        this.chapterTitle.textContent = `${this.currentBook} ${this.currentChapter}`;
+        this.chapterText.lang = this.currentLanguage;
+        this.chapterVerses.textContent = '';
+
+        let currentVerse = null;
+        this.verses.forEach(verse => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'verse';
+            button.dataset.start = verse.start;
+
+            const number = document.createElement('span');
+            number.className = 'verse-number';
+            number.textContent = verse.number;
+            button.append(number, ' ');
+
+            const words = this.currentWords.slice(verse.start, verse.start + verse.count);
+            const into = shown - verse.start;
+            if (into >= 0 && into < verse.count) {
+                const mark = document.createElement('mark');
+                mark.textContent = words[into];
+                const head = words.slice(0, into).join(joiner);
+                const rest = words.slice(into + 1).join(joiner);
+                button.append(head + (head ? joiner : ''), mark, (rest ? joiner : '') + rest);
+                button.classList.add('current');
+                button.setAttribute('aria-current', 'true');
+                currentVerse = button;
+            } else {
+                button.append(words.join(joiner));
+            }
+            this.chapterVerses.appendChild(button);
+        });
+
+        this.chapterText.hidden = false;
+        if (currentVerse) {
+            // Bring the verse a third of the way down the box. scrollTop on
+            // the box, so the page itself does not jump.
+            this.chapterVerses.scrollTop = Math.max(0, currentVerse.offsetTop - this.chapterVerses.clientHeight / 3);
+            if (focusCurrentVerse) {
+                // The list was rebuilt, so the verse they tapped is a new
+                // element. Give the keyboard back to it.
+                currentVerse.focus({ preventScroll: true });
+            }
+        }
+    }
+
+    hideChapterText() {
+        if (this.chapterText) {
+            this.chapterText.hidden = true;
+            this.chapterVerses.textContent = '';
+        }
     }
     
     pauseReading() {
+        // Nothing is open (Space or a stray tap with the reader closed).
+        if (this.currentWords.length === 0) {
+            return;
+        }
+
         if (this.timeoutId) {
             clearTimeout(this.timeoutId);
             this.timeoutId = null;
@@ -1114,30 +1413,22 @@ class BibleSpeedReader {
         }
         
         this.isPlaying = !this.isPlaying;
+        this.readerContainer.classList.toggle('paused', !this.isPlaying);
+        this.pauseBtn.textContent = this.isPlaying ? 'Pause' : 'Resume';
         
         if (this.isPlaying) {
-            this.pauseBtn.textContent = 'Pause';
-            if (this.pauseBtnDesktop) {
-                this.pauseBtnDesktop.textContent = 'Pause';
-            }
-            if (this.mobilePauseBtn) {
-                this.mobilePauseBtn.textContent = 'Pause';
-            }
+            // The chapter text goes away again: the words only read well on
+            // a still page.
+            this.hideChapterText();
             // Resume tracking time
             this.stats.sessionStartTime = Date.now();
             this.displayNextWord();
         } else {
-            this.pauseBtn.textContent = 'Resume';
-            if (this.pauseBtnDesktop) {
-                this.pauseBtnDesktop.textContent = 'Resume';
-            }
-            if (this.mobilePauseBtn) {
-                this.mobilePauseBtn.textContent = 'Resume';
-            }
             // Save position when pausing
             this.saveLastPosition();
             this.saveStatistics();
             this.updateStatsDisplay();
+            this.showChapterText();
         }
     }
     
@@ -1168,7 +1459,11 @@ class BibleSpeedReader {
 
         this.isPlaying = false;
         this.currentIndex = 0;
+        this.shownIndex = -1;
         this.currentWords = [];
+        this.verses = [];
+        this.weights = [];
+        this.stops = [0];
         this.currentBook = null;
         this.currentChapter = null;
         this.stats.sessionStartTime = null;
@@ -1179,63 +1474,22 @@ class BibleSpeedReader {
             this.statsUpdateInterval = null;
         }
         
-        // Hide reader container and reset buttons
+        // Swap the reader for the opening screen.
+        if (this.readerContainer.classList.contains('focus-mode')) {
+            this.toggleFocusMode();
+        }
         this.readerContainer.style.display = 'none';
-        this.readerContainer.classList.remove('active');
-        this.startBtn.style.display = 'inline-block';
-        this.pauseBtn.style.display = 'none';
-        this.stopBtn.style.display = 'none';
+        this.readerContainer.classList.remove('active', 'paused');
+        this.readerContainer.style.opacity = '1';
+        document.body.classList.remove('reading');
+        this.closedAt = Date.now();
+        this.startPanel.hidden = false;
         this.pauseBtn.textContent = 'Pause';
-        
-        // Hide desktop controls
-        const desktopControlsTop = document.getElementById('desktop-controls-top');
-        if (desktopControlsTop) {
-            desktopControlsTop.style.display = 'none';
-        }
-        if (this.pauseBtnDesktop) {
-            this.pauseBtnDesktop.style.display = 'none';
-            this.pauseBtnDesktop.textContent = 'Pause';
-        }
-        if (this.stopBtnDesktop) {
-            this.stopBtnDesktop.style.display = 'none';
-        }
-        
-        // Hide mobile controls
-        if (this.mobilePauseBtn) {
-            this.mobilePauseBtn.style.display = 'none';
-        }
-        if (this.mobileStopBtn) {
-            this.mobileStopBtn.style.display = 'none';
-        }
-        
-        // Show controls panel again on mobile
-        const controlsPanel = document.querySelector('.controls');
-        if (controlsPanel) {
-            controlsPanel.style.display = 'flex';
-        }
+        this.hideChapterText();
         
         // Re-enable controls
         this.bookSelect.disabled = false;
         this.chapterSelect.disabled = false;
-        this.speedSelect.disabled = false;
-        
-        // Re-enable continue reading button if there's a saved position
-        if (this.continueReadingBtn) {
-            this.continueReadingBtn.disabled = false;
-            // Check if we should show it
-            const saved = store.get('bibleReader_lastPosition');
-            if (saved) {
-                try {
-                    const lastPosition = JSON.parse(saved);
-                    const daysSince = (Date.now() - lastPosition.timestamp) / (1000 * 60 * 60 * 24);
-                    if (daysSince < 30) {
-                        this.continueReadingBtn.style.display = 'inline-block';
-                    }
-                } catch (e) {
-                    // Ignore
-                }
-            }
-        }
         
         this.wordDisplay.textContent = '';
         this.progressText.textContent = '0 / 0 words';
@@ -1246,8 +1500,10 @@ class BibleSpeedReader {
             this.progressBar.style.width = '0%';
         }
         
-        // Hide speed indicator
-        this.updateSpeedIndicator();
+        // The Start button now offers the place just saved ("Continue John
+        // 3"), and takes the keyboard, since Stop has just been hidden.
+        this.selectDefaultChapter();
+        this.startBtn.focus({ preventScroll: true });
         
         // Update stats display
         this.updateStatsDisplay();
@@ -1298,7 +1554,8 @@ class BibleSpeedReader {
         this.banAsk.hidden = chapters < 1 || readerOpen;
     }
 
-    // Save last reading position
+    // Save last reading position. `counted: 2` marks a place counted in
+    // words with their punctuation on (see savedPlace for the older kind).
     saveLastPosition() {
         if (this.currentBook && this.currentChapter && this.currentIndex > 0) {
             const lastPosition = {
@@ -1307,6 +1564,7 @@ class BibleSpeedReader {
                 wordIndex: this.currentIndex,
                 version: this.currentVersion,
                 speed: this.currentSpeed,
+                counted: 2,
                 timestamp: Date.now()
             };
             store.set('bibleReader_lastPosition', JSON.stringify(lastPosition));
@@ -1338,93 +1596,56 @@ class BibleSpeedReader {
         return moved;
     }
 
-    // Load last reading position
+    // Opens the Bible a saved place was read in. The page always loads in
+    // English, and the version list only holds the versions of the language
+    // showing, so the language is switched first. Without that a Czech
+    // reader's place opened in the KJV at the same word number, and a
+    // Portuguese reader got "Book not found" because that Bible's book names
+    // differ.
+    openBibleOf(version) {
+        const language = VERSION_LANGUAGE[version];
+        if (language && this.languageSelect && this.languageSelect.value !== language) {
+            this.languageSelect.value = language;
+            this.updateVersionOptions(language);
+            this.loadBibleVersion();
+            this.populateBooks();
+        }
+        if (version && this.versionSelect && this.versionSelect.value !== version) {
+            const option = Array.from(this.versionSelect.options)
+                .find(candidate => candidate.value === version && !candidate.disabled);
+            if (option) {
+                this.versionSelect.value = version;
+                this.loadBibleVersion();
+                this.populateBooks();
+            }
+        }
+    }
+
+    // Runs once on load. Opens the page in the Bible and at the speed the
+    // reader last used, then points the Start button at their place. A saved
+    // place used to be offered for 30 days only; it is kept for good now,
+    // because the other thing the button could offer is Genesis 1 again.
     loadLastPosition() {
         try {
             const saved = store.get('bibleReader_lastPosition');
             if (saved) {
                 let lastPosition = JSON.parse(saved);
-                if (lastPosition.version === 'NABRE') {
+                if (lastPosition && lastPosition.version === 'NABRE') {
                     lastPosition = this.moveRetiredPosition(lastPosition);
-                    if (!lastPosition) return;
                 }
-                // Only show continue button if position is recent (within 30 days)
-                const daysSince = (Date.now() - lastPosition.timestamp) / (1000 * 60 * 60 * 24);
-                if (daysSince < 30) {
-                    this.continueReadingBtn.style.display = 'inline-block';
-                    this.continueReadingBtn.dataset.book = lastPosition.book;
-                    this.continueReadingBtn.dataset.chapter = lastPosition.chapter;
-                    this.continueReadingBtn.dataset.wordIndex = lastPosition.wordIndex;
+                if (lastPosition) {
+                    this.openBibleOf(lastPosition.version);
+                    const speed = String(lastPosition.speed || '');
+                    if (Array.from(this.speedSelect.options).some(option => option.value === speed)) {
+                        this.speedSelect.value = speed;
+                        this.onSpeedChange();
+                    }
                 }
             }
         } catch (e) {
             console.error('Error loading last position:', e);
         }
-    }
-    
-    // Resume from last position
-    resumeFromLastPosition() {
-        // Prevent resuming if already reading
-        if (this.isPlaying) {
-            console.warn('Already reading! Cannot resume.');
-            return;
-        }
-        
-        // Disable button immediately to prevent multiple clicks
-        if (this.continueReadingBtn) {
-            this.continueReadingBtn.disabled = true;
-        }
-        
-        try {
-            const saved = store.get('bibleReader_lastPosition');
-            if (saved) {
-                const lastPosition = JSON.parse(saved);
-                // A saved position belongs to the version it was read in.
-                // Versions differ in word counts, so the same word index
-                // lands somewhere else in another version. If the saved
-                // version is in the list, resume in it.
-                // The list only holds the versions of the language showing,
-                // and the page always opens in English. So switch language
-                // first. Without this a Czech reader's place opened in the
-                // KJV at the same word number, and a Portuguese reader got
-                // "Book not found" because that Bible's book names differ.
-                const savedLanguage = VERSION_LANGUAGE[lastPosition.version];
-                if (savedLanguage && this.languageSelect && this.languageSelect.value !== savedLanguage) {
-                    this.languageSelect.value = savedLanguage;
-                    this.updateVersionOptions(savedLanguage);
-                    this.loadBibleVersion();
-                    this.populateBooks();
-                }
-                if (lastPosition.version && this.versionSelect && this.versionSelect.value !== lastPosition.version) {
-                    const savedOption = Array.from(this.versionSelect.options)
-                        .find(option => option.value === lastPosition.version && !option.disabled);
-                    if (savedOption) {
-                        this.versionSelect.value = lastPosition.version;
-                        this.loadBibleVersion();
-                        this.populateBooks();
-                    }
-                }
-                this.bookSelect.value = lastPosition.book;
-                this.onBookChange();
-                this.chapterSelect.value = lastPosition.chapter;
-                // startReading(true) leaves these alone, and without them a
-                // resumed chapter shows no location, saves no position and
-                // ends with "Reading complete" in place of the next chapter.
-                this.currentBook = lastPosition.book;
-                this.currentChapter = lastPosition.chapter;
-                this.currentIndex = parseInt(lastPosition.wordIndex) || 0;
-                if (lastPosition.speed) {
-                    this.speedSelect.value = lastPosition.speed;
-                }
-                this.startReading(true);
-            }
-        } catch (e) {
-            console.error('Error resuming:', e);
-            // Re-enable button on error
-            if (this.continueReadingBtn) {
-                this.continueReadingBtn.disabled = false;
-            }
-        }
+        this.selectDefaultChapter();
     }
     
     // Load statistics from localStorage
@@ -1518,7 +1739,8 @@ class BibleSpeedReader {
         const wordsFormatted = this.stats.totalWordsRead.toLocaleString();
         
         this.statsDisplay.textContent = `📊 ${wordsFormatted} words read • ${timeStr} total time • ${this.stats.chaptersCompleted} chapters completed`;
-        this.statsBar.style.display = 'block';
+        // Nothing to show a first-time visitor: "0 words read" is noise.
+        this.statsBar.hidden = this.stats.totalWordsRead < 1;
 
         // Every path that changes the chapter count or opens and closes the
         // reader ends here (load, start, chapter complete, stop), so the ask
@@ -1673,20 +1895,13 @@ class BibleSpeedReader {
             this.stopReading();
         }
         
-        // Get today's reading based on plan
+        // Put the lists on today's reading; the Start button follows them.
         const todayReading = this.getTodayReading(plan);
         if (todayReading) {
-            if (this.bookSelect) {
-                this.bookSelect.value = todayReading.book;
-                this.onBookChange();
-            }
-            
-            setTimeout(() => {
-                if (this.chapterSelect) {
-                    this.chapterSelect.value = todayReading.chapter;
-                    this.onChapterChange();
-                }
-            }, 100);
+            this.bookSelect.value = todayReading.book;
+            this.onBookChange();
+            this.chapterSelect.value = todayReading.chapter;
+            this.onChapterChange();
         }
     }
     

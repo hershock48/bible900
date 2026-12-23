@@ -96,109 +96,110 @@
                 <button id="dark-mode-toggle" class="dark-mode-btn" title="Toggle Dark Mode">🌙</button>
             </div>
             <a class="plan-link" href="/30-days">Read the whole Bible in 30 days</a>
-            <div class="stats-bar" id="stats-bar" style="display: none;">
+            <!-- Shown once the reader has read something (updateStatsDisplay
+                 in app.js owns the hidden attribute). -->
+            <div class="stats-bar" id="stats-bar" hidden>
                 <span id="stats-display"></span>
-                <div class="header-actions">
-                    <span id="current-speed-indicator" class="speed-indicator" style="display: none;"></span>
-                    <button id="continue-reading-btn" class="btn-continue" style="display: none;">Continue Reading</button>
-                </div>
             </div>
         </header>
-        
-        <div class="controls">
-            <div class="control-group">
-                <label for="language-select">Language:</label>
-                <select id="language-select">
-                    <option value="en" selected>English</option>
-                    <option value="zh">Chinese (中文)</option>
-                    <option value="pt">Portuguese (Português)</option>
-                    <option value="ru">Russian (Русский)</option>
-                    <option value="ro">Romanian (Română)</option>
-                    <option value="cs">Czech (Čeština)</option>
-                </select>
-            </div>
-            
-            <div class="control-group">
-                <label for="version-select">Version:</label>
-                <select id="version-select">
-                    <option value="KJV" selected>KJV (King James Version)</option>
-                    <option value="ASV">ASV (American Standard Version)</option>
-                    <option value="WEB">WEB (World English Bible)</option>
-                    <option value="ESV" disabled>ESV (English Standard Version) - Coming Soon</option>
-                </select>
-            </div>
-            
-            <div class="control-group">
-                <label for="book-select">Book:</label>
-                <select id="book-select">
-                    <option value="">Select a book...</option>
-                </select>
-            </div>
-            
-            <div class="control-group">
-                <label for="chapter-select">Chapter:</label>
-                <select id="chapter-select">
-                    <option value="">Select a chapter...</option>
-                </select>
-            </div>
-            
-            <div class="control-group">
-                <label for="speed-select">Speed (WPM):</label>
-                <select id="speed-select">
-                    <option value="300">300 WPM</option>
-                    <option value="400">400 WPM</option>
-                    <option value="500">500 WPM</option>
-                    <option value="600">600 WPM</option>
-                    <option value="700">700 WPM</option>
-                    <option value="800">800 WPM</option>
-                    <option value="900">900 WPM</option>
-                </select>
-            </div>
-            
-            <div class="control-group">
-                <label for="font-size-select">Font Size:</label>
-                <select id="font-size-select">
-                    <option value="3.5" id="font-small">Small</option>
-                    <option value="4" id="font-medium">Medium</option>
-                    <option value="4.5" id="font-large">Large</option>
-                    <option value="5" id="font-xlarge">Extra Large</option>
-                </select>
-            </div>
-            
-            <div class="control-group" id="reading-plan-group">
-                <label for="reading-plan-select">Reading Plan:</label>
-                <select id="reading-plan-select">
-                    <option value="">None</option>
-                    <option value="bible-in-year">Bible in a Year</option>
-                    <option value="nt-in-30">New Testament in 30 Days</option>
-                    <option value="psalms-proverbs-month">Psalms & Proverbs in a Month</option>
-                </select>
-            </div>
-            
-            <div class="control-group" id="search-group">
-                <label for="search-input">Search:</label>
-                <input type="text" id="search-input" placeholder="Search verses, keywords..." style="width: 100%; padding: 12px; font-size: 1rem; border: 2px solid #e0e0e0; border-radius: 8px; box-sizing: border-box;">
-                <button id="search-btn" class="btn-secondary" style="width: 100%; margin-top: 8px; display: none;">Search</button>
-                <div id="search-results" style="display: none; margin-top: 10px; max-height: 200px; overflow-y: auto; background: white; border-radius: 8px; padding: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); border: 1px solid #e0e0e0;"></div>
-            </div>
-            
-            <button id="start-btn" class="btn-primary">Start Reading</button>
-            <button id="pause-btn" class="btn-secondary" style="display: none;">Pause</button>
-            <button id="stop-btn" class="btn-secondary" style="display: none;">Stop</button>
-        </div>
-        
+
+        <!-- main holds the two things the page is for: the opening screen
+             and the reader. Only one of them shows at a time. -->
+        <main>
+        <!-- The opening screen. One button that opens a chapter: the reader's
+             saved place ("Continue Mark 4"), or Genesis 1 on a first visit.
+             Everything else (book, chapter, speed, language, search) sits
+             under "Choose a book, speed or language", closed until asked
+             for. The page used to open on all eight fields and a greyed-out
+             Start. app.js keeps the button's words in step with the lists
+             (updateStartButton). -->
+        <section class="start" id="start-panel" aria-label="Start reading">
+            <button id="start-btn" class="start-btn" type="button">Start reading</button>
+            <p class="start-note" id="start-note"></p>
+
+            <details class="options" id="options">
+                <summary>Choose a book, speed or language</summary>
+                <div class="controls">
+                    <div class="control-group">
+                        <label for="book-select">Book:</label>
+                        <select id="book-select"></select>
+                    </div>
+
+                    <div class="control-group">
+                        <label for="chapter-select">Chapter:</label>
+                        <select id="chapter-select"></select>
+                    </div>
+
+                    <div class="control-group">
+                        <label for="speed-select">Speed (WPM):</label>
+                        <select id="speed-select">
+                            <option value="300">300 WPM</option>
+                            <option value="400">400 WPM</option>
+                            <option value="500">500 WPM</option>
+                            <option value="600">600 WPM</option>
+                            <option value="700">700 WPM</option>
+                            <option value="800">800 WPM</option>
+                            <option value="900">900 WPM</option>
+                        </select>
+                    </div>
+
+                    <div class="control-group">
+                        <label for="font-size-select">Font Size:</label>
+                        <select id="font-size-select">
+                            <option value="3.5" id="font-small">Small</option>
+                            <option value="4" id="font-medium">Medium</option>
+                            <option value="4.5" id="font-large">Large</option>
+                            <option value="5" id="font-xlarge">Extra Large</option>
+                        </select>
+                    </div>
+
+                    <div class="control-group">
+                        <label for="language-select">Language:</label>
+                        <select id="language-select">
+                            <option value="en" selected>English</option>
+                            <option value="zh">Chinese (中文)</option>
+                            <option value="pt">Portuguese (Português)</option>
+                            <option value="ru">Russian (Русский)</option>
+                            <option value="ro">Romanian (Română)</option>
+                            <option value="cs">Czech (Čeština)</option>
+                        </select>
+                    </div>
+
+                    <div class="control-group">
+                        <label for="version-select">Version:</label>
+                        <select id="version-select">
+                            <option value="KJV" selected>KJV (King James Version)</option>
+                        </select>
+                    </div>
+
+                    <div class="control-group" id="reading-plan-group">
+                        <label for="reading-plan-select">Reading Plan:</label>
+                        <select id="reading-plan-select">
+                            <option value="">None</option>
+                            <option value="bible-in-year">Bible in a Year</option>
+                            <option value="nt-in-30">New Testament in 30 Days</option>
+                            <option value="psalms-proverbs-month">Psalms & Proverbs in a Month</option>
+                        </select>
+                    </div>
+
+                    <div class="control-group" id="search-group">
+                        <label for="search-input">Search:</label>
+                        <input type="text" id="search-input" placeholder="Search verses, keywords..." style="width: 100%; padding: 12px; font-size: 1rem; border: 2px solid #e0e0e0; border-radius: 8px; box-sizing: border-box;">
+                        <button id="search-btn" class="btn-secondary" style="width: 100%; margin-top: 8px; display: none;">Search</button>
+                        <div id="search-results" style="display: none; margin-top: 10px; max-height: 200px; overflow-y: auto; background: white; border-radius: 8px; padding: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); border: 1px solid #e0e0e0;"></div>
+                    </div>
+                </div>
+            </details>
+        </section>
+
+        <!-- The reader. One word at a time in #word, with its red letter on
+             a fixed line (renderWord in app.js, .word-display in styles.css).
+             Paused, the whole chapter shows underneath in #chapter-text. -->
         <div class="reader-container" id="reader-container" style="display: none;">
-            <div class="mobile-controls-top" id="mobile-controls-top">
-                <button id="mobile-pause-btn" class="btn-mobile">Pause</button>
-                <button id="mobile-stop-btn" class="btn-mobile">Stop</button>
-            </div>
-            <div class="desktop-controls-top" id="desktop-controls-top">
-                <button id="pause-btn-desktop" class="btn-desktop">Pause</button>
-                <button id="stop-btn-desktop" class="btn-desktop">Stop</button>
-            </div>
-            <div class="reading-controls" id="reading-controls">
-                <div class="control-group-inline">
-                    <label for="speed-select-reading">Speed (WPM):</label>
+            <div class="reader-top">
+                <div class="reader-location" id="current-location"></div>
+                <div class="reader-top-actions">
+                    <label class="sr-only" for="speed-select-reading">Speed</label>
                     <select id="speed-select-reading">
                         <option value="300">300 WPM</option>
                         <option value="400">400 WPM</option>
@@ -208,20 +209,38 @@
                         <option value="800">800 WPM</option>
                         <option value="900">900 WPM</option>
                     </select>
+                    <button id="focus-mode-toggle" class="focus-mode-btn" type="button" title="Toggle Focus Mode (F)">🔍</button>
+                    <button id="stop-btn" class="btn-reader" type="button">Stop</button>
                 </div>
             </div>
-            <button id="focus-mode-toggle" class="focus-mode-btn" title="Toggle Focus Mode (F)">🔍</button>
+
+            <!-- Tapping the word pauses and resumes, the same as the button. -->
             <div class="word-display" id="word-display">
                 <span class="word" id="word"></span>
             </div>
+
+            <div class="reader-buttons">
+                <button id="back-btn" class="btn-reader" type="button">Back a sentence</button>
+                <button id="pause-btn" class="btn-reader btn-reader-main" type="button">Pause</button>
+            </div>
+
             <div class="progress-info" id="progress-info">
-                <div id="current-location"></div>
                 <span id="progress-text">0 / 0 words</span>
                 <div class="progress-bar-container">
                     <div class="progress-bar" id="progress-bar" style="width: 0%;"></div>
                 </div>
             </div>
+
+            <!-- The chapter, a verse to a line, shown while paused
+                 (showChapterText in app.js). Each verse is a button that
+                 moves the reader to its first word. -->
+            <section class="chapter-text" id="chapter-text" aria-labelledby="chapter-title" hidden>
+                <h2 id="chapter-title"></h2>
+                <p class="chapter-hint">Tap a verse to pick up from there.</p>
+                <div class="chapter-verses" id="chapter-verses"></div>
+            </section>
         </div>
+        </main>
 
         <!-- The Be A Number ask. It stays hidden until the reader has
              finished a chapter, and it hides again while words are on

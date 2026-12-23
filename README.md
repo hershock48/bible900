@@ -13,11 +13,18 @@ A simple, clean website for speed reading the entire Bible using RSVP (Rapid Ser
 ## How to Use
 
 1. Open `index.html` in a web browser
-2. Select a book from the dropdown
-3. Select a chapter
-4. Choose your reading speed (300-900 WPM)
-5. Click "Start Reading"
-6. Use "Pause" to pause/resume, or "Stop" to return to selection
+2. Press the one button. It says "Start Genesis 1" on a first visit and "Continue John 3" (your saved place) after that.
+3. To read something else, open "Choose a book, speed or language" under the button. The button follows whatever you pick there.
+4. While reading:
+   - **Pause** (the button, the Space bar, or a tap on the word) stops the words and shows the whole chapter underneath, with the word you were on marked. Tap a verse there to pick up from it.
+   - **Back a sentence** (the button or the left arrow) goes back to the start of the sentence. The right arrow goes on to the next one.
+   - The up and down arrows change the speed. **Stop** (or Escape) returns to the opening screen.
+
+### How the words are timed and placed
+
+- Each word keeps its punctuation. A word ending in a comma, semicolon or colon stays up 1.5 times as long as a plain word, and one ending a sentence 2.2 times as long. The plain words are shortened to pay for that, so a chapter still takes its word count divided by the speed chosen. `weightOf` and `prepareText` in `app.js`.
+- The red letter is always on the same line of the screen, a little left of center. `pivotOf` and `renderWord` in `app.js`, `.word-display` in `styles.css`.
+- Before changing the reader, read the comments on those functions: each says what it replaced and why. Then run `tests/reader-test.mjs` (usage at the top of the file); it drives the reader in a real browser.
 
 ## Getting the Full Bible Text
 

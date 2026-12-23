@@ -4,6 +4,18 @@
     box-sizing: border-box;
 }
 
+/* Android Chrome draws a grey box over anything tapped. Every button here
+   has its own pressed look (:active), so the box is switched off. */
+html {
+    -webkit-tap-highlight-color: transparent;
+    /* Pausing shows the chapter and makes the page long enough to scroll.
+       With the scrollbar arriving and leaving, the word moved a few pixels
+       sideways on every pause and resume, so the bar is always there.
+       scrollbar-gutter: stable was tried first and left a white strip down
+       the right edge, because the page gradient does not paint the gutter. */
+    overflow-y: scroll;
+}
+
 body {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
     background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
@@ -16,6 +28,16 @@ body {
 .container {
     max-width: 1200px;
     margin: 0 auto;
+}
+
+/* For a label that a screen reader needs and the eye does not. */
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
 
 header {
@@ -84,40 +106,18 @@ header h1 {
     outline-offset: 3px;
 }
 
-.info-text {
-    font-size: 0.9rem;
-    opacity: 0.9;
-    font-style: italic;
-    margin-top: 10px;
-}
-
+/* The words-read line. Solid for the same reason as .plan-link above. */
 .stats-bar {
-    background: rgba(255, 255, 255, 0.15);
-    backdrop-filter: blur(10px);
+    background: #4c2a73;
     border-radius: 8px;
     padding: 12px 20px;
-    margin-top: 15px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
+    margin: 15px auto 0;
+    max-width: 720px;
 }
 
-.header-actions {
-    display: flex;
-    align-items: center;
-    gap: 15px;
-}
-
-.speed-indicator {
-    background: rgba(255, 255, 255, 0.25);
-    padding: 6px 12px;
-    border-radius: 6px;
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: white;
-    border: 1px solid rgba(255, 255, 255, 0.3);
+/* display rules on a class would otherwise beat the hidden attribute. */
+.stats-bar[hidden] {
+    display: none;
 }
 
 #stats-display {
@@ -126,35 +126,139 @@ header h1 {
     font-weight: 500;
 }
 
-.btn-continue {
-    padding: 8px 16px;
-    background: rgba(255, 255, 255, 0.2);
-    border: 1px solid rgba(255, 255, 255, 0.3);
-    border-radius: 6px;
-    color: white;
-    font-size: 0.85rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.3s;
+/* While the reader is open the page holds still: no plan link, no stats
+   line counting up above the word. app.js sets the class on the body. */
+body.reading .plan-link,
+body.reading .stats-bar {
+    display: none;
 }
 
-.btn-continue:hover {
-    background: rgba(255, 255, 255, 0.3);
-    border-color: rgba(255, 255, 255, 0.5);
-    transform: translateY(-1px);
+body.reading header {
+    margin-bottom: 20px;
+}
+
+/* ---- The opening screen ---------------------------------------------------
+   One white card with one button. The button is the solid dark end of the
+   brand gradient (#4c2a73, 10.5 against white) because white text on the
+   gradient's light end measures 3.66. */
+.start {
+    background: white;
+    border-radius: 16px;
+    padding: 44px 35px 20px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.12);
+    margin-bottom: 30px;
+    border: 1px solid rgba(102, 126, 234, 0.1);
+    text-align: center;
+}
+
+.start[hidden] {
+    display: none;
+}
+
+.start-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 72px;
+    max-width: 100%;
+    padding: 12px 48px;
+    border: 0;
+    border-radius: 36px;
+    background: #4c2a73;
+    color: white;
+    font: inherit;
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.2;
+    cursor: pointer;
+    box-shadow: 0 6px 20px rgba(76, 42, 115, 0.35);
+    transition: background 0.2s, transform 0.1s;
+}
+
+.start-btn:hover:not(:disabled) {
+    background: #5f3a86;
+}
+
+.start-btn:active:not(:disabled) {
+    background: #3c2060;
+    transform: scale(0.98);
+}
+
+.start-btn:focus-visible {
+    outline: 3px solid #333;
+    outline-offset: 3px;
+}
+
+.start-btn:disabled {
+    background: #6b6b6b;
+    cursor: not-allowed;
+    box-shadow: none;
+}
+
+.start-note {
+    margin-top: 14px;
+    color: #555;
+    font-size: 1rem;
+}
+
+.options {
+    margin-top: 14px;
+}
+
+/* inline-flex drops the browser's own triangle, so one is drawn here. */
+.options summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 48px;
+    padding: 0 16px;
+    border-radius: 8px;
+    color: #4c2a73;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+}
+
+.options summary::-webkit-details-marker {
+    display: none;
+}
+
+.options summary::after {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: translateY(-2px) rotate(45deg);
+    transition: transform 0.2s;
+}
+
+.options[open] summary::after {
+    transform: translateY(2px) rotate(-135deg);
+}
+
+.options summary:hover {
+    background: #f1eef8;
+}
+
+.options summary:active {
+    background: #e4def2;
+}
+
+.options summary:focus-visible {
+    outline: 3px solid #333;
+    outline-offset: 2px;
 }
 
 .controls {
-    background: white;
-    border-radius: 16px;
-    padding: 35px;
-    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.12);
     display: flex;
     flex-wrap: wrap;
     gap: 20px;
     align-items: flex-end;
-    margin-bottom: 30px;
-    border: 1px solid rgba(102, 126, 234, 0.1);
+    margin-top: 14px;
+    padding: 24px 0 16px;
+    border-top: 1px solid #e6e6ef;
+    text-align: left;
 }
 
 .control-group {
@@ -242,246 +346,20 @@ header h1 {
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
+/* ---- The reader ------------------------------------------------------------ */
 .reader-container {
     background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%);
     border-radius: 16px;
-    padding: 80px 30px;
+    padding: 24px 30px 30px;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.15);
-    min-height: 500px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
     border: 1px solid rgba(102, 126, 234, 0.1);
     position: relative;
     overflow: hidden;
-    transition: all 0.3s ease;
-}
-
-.reader-container.focus-mode {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: 100vw;
-    height: 100vh;
-    border-radius: 0;
-    padding: 0;
-    margin: 0;
-    z-index: 10000;
-    background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%);
-}
-
-.reader-container.focus-mode .mobile-controls-top,
-.reader-container.focus-mode .progress-info,
-.reader-container.focus-mode .reading-controls {
-    display: none !important;
-}
-
-.reader-container.focus-mode .word-display {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin: 0;
-    padding: 0;
-}
-
-.reader-container.focus-mode .word {
-    font-size: 5rem;
-    padding: 40px 50px;
-}
-
-.focus-mode-btn {
-    position: absolute;
-    top: 20px;
-    right: 20px;
-    background: rgba(102, 126, 234, 0.1);
-    border: 2px solid rgba(102, 126, 234, 0.3);
-    border-radius: 50%;
-    width: 50px;
-    height: 50px;
-    font-size: 1.5rem;
-    cursor: pointer;
-    transition: all 0.3s;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 10;
-    backdrop-filter: blur(10px);
-}
-
-.focus-mode-btn:hover {
-    background: rgba(102, 126, 234, 0.2);
-    transform: scale(1.1);
-}
-
-.reader-container.focus-mode .focus-mode-btn {
-    background: rgba(255, 255, 255, 0.9);
-    border-color: rgba(102, 126, 234, 0.5);
-}
-
-.reader-container.focus-mode .focus-mode-btn:hover {
-    background: rgba(255, 255, 255, 1);
-}
-
-.mobile-controls-top {
-    display: none; /* Hidden by default, shown on mobile via media query */
-    width: 100%;
-    padding: 15px 20px;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 20px;
-}
-
-.desktop-controls-top {
-    display: none; /* Hidden by default, shown on desktop via media query */
-    width: 100%;
-    padding: 15px 20px;
-    justify-content: center;
-    gap: 15px;
-    margin-bottom: 20px;
-}
-
-.reading-controls {
-    display: none;
-    width: 100%;
-    padding: 15px 20px;
-    justify-content: center;
-    align-items: center;
-    margin-bottom: 20px;
-}
-
-.control-group-inline {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-
-.control-group-inline label {
-    font-weight: 600;
-    color: #555;
-    font-size: 0.9rem;
-    white-space: nowrap;
-}
-
-.control-group-inline select {
-    padding: 10px 15px;
-    border: 2px solid #e0e0e0;
-    border-radius: 8px;
-    font-size: 1rem;
-    background: white;
-    cursor: pointer;
-    transition: border-color 0.3s;
-    min-width: 150px;
-}
-
-.control-group-inline select:hover {
-    border-color: #667eea;
-}
-
-.control-group-inline select:focus {
-    outline: none;
-    border-color: #667eea;
-    box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
-}
-
-body.dark-mode .control-group-inline select {
-    background: #3d3d5c;
-    border-color: rgba(102, 126, 234, 0.3);
-    color: #e0e0e0;
-}
-
-body.dark-mode .control-group-inline label {
-    color: #e0e0e0;
-}
-
-.btn-desktop {
-    padding: 12px 30px;
-    border: none;
-    border-radius: 10px;
-    font-size: 1rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.3s;
-    min-height: 44px;
-}
-
-.btn-desktop:first-child {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    color: white;
-    box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
-}
-
-.btn-desktop:first-child:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 20px rgba(102, 126, 234, 0.5);
-}
-
-.btn-desktop:last-child {
-    background: #f5f5f5;
-    color: #333;
-    border: 1px solid #e0e0e0;
-}
-
-.btn-desktop:last-child:hover {
-    background: #e8e8e8;
-    border-color: #d0d0d0;
-    transform: translateY(-1px);
-}
-
-@media (min-width: 769px) {
-    .mobile-controls-top {
-        display: none;
-    }
-    .desktop-controls-top {
-        display: flex;
-    }
-}
-
-@media (max-width: 768px) {
-    .desktop-controls-top {
-        display: none;
-    }
-    .mobile-controls-top {
-        display: flex;
-    }
-}
-
-.btn-mobile {
-    flex: 1;
-    padding: 14px 20px;
-    border: none;
-    border-radius: 10px;
-    font-size: 1rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.3s;
-    min-height: 48px;
-}
-
-.btn-mobile:first-child {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    color: white;
-    box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
-}
-
-.btn-mobile:first-child:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 20px rgba(102, 126, 234, 0.5);
-}
-
-.btn-mobile:last-child {
-    background: #f5f5f5;
-    color: #333;
-    border: 1px solid #e0e0e0;
-}
-
-.btn-mobile:last-child:hover {
-    background: #e8e8e8;
-    border-color: #d0d0d0;
+    margin-bottom: 30px;
+    transition: opacity 0.5s ease;
 }
 
 .reader-container::before {
@@ -494,91 +372,211 @@ body.dark-mode .control-group-inline label {
     background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
 }
 
+.reader-top {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.reader-location {
+    font-weight: 700;
+    font-size: 1.1rem;
+    color: #4c2a73;
+}
+
+.reader-top-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+}
+
+.reader-top-actions select {
+    min-height: 48px;
+    padding: 8px 12px;
+    border: 2px solid #e0e0e0;
+    border-radius: 8px;
+    font-size: 1rem;
+    background: white;
+    color: #333;
+    cursor: pointer;
+}
+
+.reader-top-actions select:focus-visible {
+    outline: 3px solid #4c2a73;
+    outline-offset: 2px;
+}
+
+.focus-mode-btn {
+    flex-shrink: 0;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: rgba(102, 126, 234, 0.1);
+    border: 2px solid rgba(102, 126, 234, 0.3);
+    font-size: 1.2rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.2s;
+}
+
+.focus-mode-btn:hover {
+    background: rgba(102, 126, 234, 0.2);
+}
+
+.focus-mode-btn:active {
+    background: rgba(102, 126, 234, 0.35);
+}
+
+.focus-mode-btn:focus-visible {
+    outline: 3px solid #4c2a73;
+    outline-offset: 2px;
+}
+
+.btn-reader {
+    min-height: 48px;
+    padding: 0 22px;
+    border: 1px solid #d0d0d8;
+    border-radius: 10px;
+    background: #f5f5f5;
+    color: #333;
+    font: inherit;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s, transform 0.1s;
+}
+
+.btn-reader:hover {
+    background: #e8e8e8;
+}
+
+.btn-reader:active {
+    background: #dcdce4;
+    transform: scale(0.98);
+}
+
+.btn-reader:focus-visible {
+    outline: 3px solid #4c2a73;
+    outline-offset: 2px;
+}
+
+.btn-reader-main {
+    min-width: 140px;
+    background: #4c2a73;
+    border-color: #4c2a73;
+    color: white;
+}
+
+.btn-reader-main:hover {
+    background: #5f3a86;
+}
+
+.btn-reader-main:active {
+    background: #3c2060;
+}
+
+/* The word.
+   --pivot is the line the red letter sits on, measured from the left edge.
+   It is left of the middle because the red letter is near the front of a
+   word (pivotOf in app.js): at most four letters come before it and the
+   rest of the word, however long, comes after. The two hairlines and their
+   notches mark the line, so the eye has somewhere to rest between words. */
 .word-display {
+    --pivot: 36%;
     position: relative;
     width: 100%;
     max-width: 800px;
-    text-align: center;
-    margin-bottom: 40px;
-    padding: 0 20px;
-    box-sizing: border-box;
+    margin: 36px 0 28px;
+    padding: 34px 0;
+    cursor: pointer;
 }
 
+.word-display::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    color: #c2c2d2;
+    background:
+        linear-gradient(currentColor, currentColor) var(--pivot) 0 / 2px 16px no-repeat,
+        linear-gradient(currentColor, currentColor) var(--pivot) 100% / 2px 16px no-repeat,
+        linear-gradient(currentColor, currentColor) 0 0 / 100% 2px no-repeat,
+        linear-gradient(currentColor, currentColor) 0 100% / 100% 2px no-repeat;
+}
+
+/* --word-size comes from the Font Size choice and --fit from renderWord(),
+   which shrinks a word too long for the line. No transition and no fade:
+   at 900 words a minute a word is up for 60ms, and anything that moves
+   inside that is blur. */
 .word {
+    position: relative;
+    display: block;
+    height: 1.5em;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-    font-size: 4rem;
+    font-size: calc(var(--word-size, 4rem) * var(--fit, 1));
     font-weight: 600;
+    line-height: 1.5;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
     color: #1a1a1a;
-    line-height: 1.4;
-    display: inline-block;
-    min-height: 150px;
-    padding: 30px 40px;
-    position: relative;
-    z-index: 2;
-    letter-spacing: 0.05em;
-    transition: all 0.2s ease;
-    animation: fadeInWord 0.15s ease-in;
-    word-break: break-word;
-    overflow-wrap: break-word;
-    max-width: 100%;
-    box-sizing: border-box;
 }
 
-@keyframes fadeInWord {
-    from {
-        opacity: 0;
-        transform: translateY(10px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
+/* The red letter, centered on the pivot line. The letters before and after
+   it hang off its two edges, so its place does not depend on them. */
+.word-pivot {
+    position: absolute;
+    top: 0;
+    left: var(--pivot);
+    transform: translateX(-50%);
+    color: #cc0000;
+    font-weight: 700;
 }
 
-#word .red-letter,
-.word .red-letter,
-.red-letter {
-    color: #ff0000 !important;
-    font-weight: 800 !important;
-    text-shadow: 0 0 15px rgba(255, 0, 0, 0.8), 0 0 30px rgba(255, 0, 0, 0.4) !important;
-    font-size: 1.1em !important;
-    position: relative;
-    display: inline-block;
-    background: transparent;
+.word-before,
+.word-after {
+    position: absolute;
+    top: 0;
+    color: #1a1a1a;
+    font-weight: 600;
+}
+
+.word-before {
+    right: 100%;
+}
+
+.word-after {
+    left: 100%;
+}
+
+.reader-buttons {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    width: 100%;
+    max-width: 480px;
 }
 
 .progress-info {
+    width: 100%;
+    max-width: 800px;
+    margin-top: 22px;
     color: #555;
-    font-size: 1.1rem;
-    font-weight: 500;
-    margin-top: 30px;
-    padding: 15px 25px;
-    background: white;
-    border-radius: 10px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-    min-width: 250px;
-    text-align: center;
-}
-
-#current-location {
-    font-weight: 600;
-    color: #667eea;
-    margin-bottom: 8px;
-    font-size: 1rem;
-}
-
-#progress-text {
-    color: #666;
     font-size: 0.95rem;
+    text-align: center;
 }
 
 .progress-bar-container {
     width: 100%;
-    max-width: 600px;
     height: 6px;
     background: #e0e0e0;
     border-radius: 3px;
-    margin-top: 15px;
+    margin-top: 10px;
     overflow: hidden;
 }
 
@@ -587,10 +585,120 @@ body.dark-mode .control-group-inline label {
     background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
     border-radius: 3px;
     transition: width 0.3s ease;
-    box-shadow: 0 2px 8px rgba(102, 126, 234, 0.3);
 }
 
-/* The Be A Number ask. A solid card with dark text, like .controls, because
+/* The chapter, shown while paused. */
+.chapter-text {
+    width: 100%;
+    max-width: 720px;
+    margin-top: 26px;
+    padding-top: 22px;
+    border-top: 1px solid #e0e0e8;
+    text-align: left;
+}
+
+.chapter-text[hidden] {
+    display: none;
+}
+
+.chapter-text h2 {
+    font-size: 1.25rem;
+    color: #222;
+}
+
+.chapter-hint {
+    margin: 4px 0 12px;
+    color: #555;
+    font-size: 0.9rem;
+}
+
+/* Its own scroll box, so a long chapter does not push the word and the
+   buttons off the top of the screen. position: relative so a verse's
+   offsetTop is measured from this box (showChapterText scrolls by it). */
+.chapter-verses {
+    position: relative;
+    max-height: 52vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.verse {
+    display: block;
+    width: 100%;
+    padding: 9px 12px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: #222;
+    font: inherit;
+    font-size: 1.05rem;
+    line-height: 1.6;
+    text-align: left;
+    cursor: pointer;
+}
+
+.verse:hover {
+    background: #f1eef8;
+}
+
+.verse:active {
+    background: #e4def2;
+}
+
+.verse:focus-visible {
+    outline: 3px solid #4c2a73;
+    outline-offset: -3px;
+}
+
+.verse.current {
+    background: #f6f3fb;
+}
+
+.verse-number {
+    font-size: 0.8em;
+    font-weight: 700;
+    color: #5a3d8a;
+}
+
+.verse mark {
+    padding: 1px 3px;
+    border-radius: 4px;
+    background: #ffe27a;
+    color: #1a1a1a;
+}
+
+/* Focus mode: the reader fills the screen and shows the word alone. Paused,
+   it shows everything again, so Resume and the chapter text are there. */
+.reader-container.focus-mode {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    margin: 0;
+    border-radius: 0;
+    justify-content: center;
+    overflow-y: auto;
+}
+
+.reader-container.focus-mode.paused {
+    justify-content: flex-start;
+}
+
+.reader-container.focus-mode:not(.paused) .reader-location,
+.reader-container.focus-mode:not(.paused) .reader-top-actions select,
+.reader-container.focus-mode:not(.paused) #stop-btn,
+.reader-container.focus-mode:not(.paused) .reader-buttons,
+.reader-container.focus-mode:not(.paused) .progress-info {
+    display: none;
+}
+
+.reader-container.focus-mode:not(.paused) .reader-top {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    width: auto;
+}
+
+/* The Be A Number ask. A solid card with dark text, like .start, because
    white text on the page gradient measures 3.66 at its light end. The button
    is the solid dark end of the brand gradient (#764ba2, 6.36 against white)
    for the same reason: the gradient .btn-primary uses starts at 3.66. */
@@ -648,16 +756,6 @@ body.dark-mode .control-group-inline label {
     outline-offset: 3px;
 }
 
-body.dark-mode .ban-ask {
-    background: #2d2d44;
-    border-color: rgba(102, 126, 234, 0.2);
-    color: #e0e0e0;
-}
-
-body.dark-mode .ban-ask-btn:focus-visible {
-    outline-color: #e0e0e0;
-}
-
 @media (max-width: 768px) {
     .ban-ask {
         flex-direction: column;
@@ -697,17 +795,69 @@ body.dark-mode {
     background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
 }
 
-body.dark-mode .controls {
+body.dark-mode .start,
+body.dark-mode .ban-ask {
     background: #2d2d44;
     border-color: rgba(102, 126, 234, 0.2);
     color: #e0e0e0;
+}
+
+/* #4c2a73 all but disappears into the dark card. This lighter purple
+   measures 5.0 against white text. */
+body.dark-mode .start-btn:not(:disabled),
+body.dark-mode .btn-reader-main {
+    background: #7c5cc4;
+    border-color: #7c5cc4;
+}
+
+body.dark-mode .start-btn:hover:not(:disabled),
+body.dark-mode .btn-reader-main:hover {
+    background: #6b4cb3;
+}
+
+body.dark-mode .start-btn:focus-visible,
+body.dark-mode .ban-ask-btn:focus-visible,
+body.dark-mode .options summary:focus-visible,
+body.dark-mode .btn-reader:focus-visible,
+body.dark-mode .focus-mode-btn:focus-visible,
+body.dark-mode .reader-top-actions select:focus-visible,
+body.dark-mode .verse:focus-visible {
+    outline-color: #e0e0e0;
+}
+
+body.dark-mode .start-note,
+body.dark-mode .chapter-hint,
+body.dark-mode .progress-info {
+    color: #d0d0d0;
+}
+
+body.dark-mode .options summary,
+body.dark-mode .reader-location,
+body.dark-mode .verse-number {
+    color: #c9b8ff;
+}
+
+body.dark-mode .options summary:hover,
+body.dark-mode .verse:hover {
+    background: #3d3d5c;
+}
+
+body.dark-mode .options summary:active,
+body.dark-mode .verse:active {
+    background: #4a4a6c;
+}
+
+body.dark-mode .controls,
+body.dark-mode .chapter-text {
+    border-top-color: #4d4d64;
 }
 
 body.dark-mode .control-group label {
     color: #d0d0d0;
 }
 
-body.dark-mode .control-group select {
+body.dark-mode .control-group select,
+body.dark-mode .reader-top-actions select {
     background: #3d3d54;
     border-color: #4d4d64;
     color: #e0e0e0;
@@ -722,26 +872,43 @@ body.dark-mode .reader-container {
     border-color: rgba(102, 126, 234, 0.2);
 }
 
-body.dark-mode .word {
+body.dark-mode .word,
+body.dark-mode .word-before,
+body.dark-mode .word-after {
     color: #e0e0e0;
 }
 
-body.dark-mode .progress-info {
-    background: #3d3d54;
-    color: #d0d0d0;
+/* #cc0000 measures 2.6 on the dark card. */
+body.dark-mode .word-pivot {
+    color: #ff6b6b;
 }
 
-body.dark-mode #current-location {
-    color: #8b9aff;
+body.dark-mode .word-display::before {
+    color: #55557a;
 }
 
-body.dark-mode .btn-secondary {
+body.dark-mode .progress-bar-container {
+    background: #4d4d64;
+}
+
+body.dark-mode .chapter-text h2,
+body.dark-mode .verse {
+    color: #e6e6e6;
+}
+
+body.dark-mode .verse.current {
+    background: #36365a;
+}
+
+body.dark-mode .btn-secondary,
+body.dark-mode .btn-reader:not(.btn-reader-main) {
     background: #3d3d54;
     color: #e0e0e0;
     border-color: #4d4d64;
 }
 
-body.dark-mode .btn-secondary:hover {
+body.dark-mode .btn-secondary:hover,
+body.dark-mode .btn-reader:not(.btn-reader-main):hover {
     background: #4d4d64;
     border-color: #5d5d74;
 }
@@ -756,7 +923,7 @@ body.dark-mode .btn-secondary:hover {
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 10000;
+    z-index: 10001;
     pointer-events: none;
     opacity: 0;
     transition: opacity 0.5s ease;
@@ -813,32 +980,27 @@ body.dark-mode .btn-secondary:hover {
     opacity: 0.9;
 }
 
-/* Smooth Transitions */
-.reader-container {
-    transition: opacity 0.5s ease;
-}
-
-/* Better Mobile Touch Targets */
+/* Phones */
 @media (max-width: 768px) {
     body {
         padding: 8px;
     }
-    
+
     .container {
         max-width: 100%;
     }
-    
+
     header {
         margin-bottom: 20px;
         padding: 0 5px;
     }
-    
+
     header h1 {
         font-size: 1.75rem;
         margin-bottom: 8px;
         line-height: 1.2;
     }
-    
+
     .header-top {
         flex-direction: row;
         justify-content: space-between;
@@ -846,68 +1008,63 @@ body.dark-mode .btn-secondary:hover {
         gap: 10px;
         padding: 0 5px;
     }
-    
+
     .dark-mode-btn {
         position: static;
         transform: none;
-        width: 44px;
-        height: 44px;
+        width: 48px;
+        height: 48px;
         font-size: 1.3rem;
         flex-shrink: 0;
     }
-    
+
     .stats-bar {
-        flex-direction: row;
-        align-items: center;
         padding: 8px 12px;
         margin-top: 10px;
-        font-size: 0.85rem;
-        gap: 8px;
     }
-    
-    .header-actions {
-        flex-direction: row;
-        gap: 8px;
-        flex-wrap: wrap;
+
+    body.reading header {
+        margin-bottom: 10px;
     }
-    
-    .speed-indicator {
-        font-size: 0.85rem;
-        padding: 6px 10px;
-    }
-    
-    .btn-continue {
-        min-height: 40px;
-        padding: 8px 16px;
-        font-size: 0.9rem;
-    }
-    
-    .controls {
-        flex-direction: column;
-        padding: 15px;
+
+    .start {
+        padding: 28px 15px 12px;
         margin-bottom: 15px;
-        gap: 12px;
         border-radius: 12px;
     }
-    
+
+    .start-btn {
+        width: 100%;
+        min-height: 68px;
+        padding: 12px 20px;
+        font-size: 1.35rem;
+    }
+
+    .controls {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+        padding: 18px 0 8px;
+    }
+
     .control-group {
         width: 100%;
         margin-bottom: 0;
     }
-    
+
     .control-group label {
         font-size: 0.9rem;
         margin-bottom: 6px;
         display: block;
     }
-    
+
     .control-group select {
         min-height: 48px;
         font-size: 1rem;
         padding: 12px 14px;
         width: 100%;
     }
-    
+
     .btn-primary, .btn-secondary {
         min-height: 52px;
         padding: 14px 24px;
@@ -915,115 +1072,65 @@ body.dark-mode .btn-secondary:hover {
         font-weight: 600;
         width: 100%;
     }
-    
+
     .reader-container {
-        padding: 15px 10px;
-        min-height: auto;
+        padding: 16px 12px 20px;
         border-radius: 12px;
-        margin: 0;
+        margin-bottom: 15px;
     }
-    
-    .mobile-controls-top {
-        display: flex;
-        gap: 10px;
-        padding: 0 5px 15px 5px;
-        margin-bottom: 10px;
-        border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+
+    .reader-top-actions {
+        gap: 8px;
     }
-    
-    .btn-mobile {
-        flex: 1;
-        min-height: 48px;
-        font-size: 1rem;
-        font-weight: 600;
-        border-radius: 10px;
+
+    .btn-reader {
+        min-height: 52px;
+        padding: 0 16px;
     }
-    
+
     .word-display {
-        padding: 0 8px;
-        margin-bottom: 20px;
-        min-height: 140px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
+        --pivot: 34%;
+        margin: 22px 0 18px;
+        padding: 28px 0;
     }
-    
+
+    /* A phone shows the word at four fifths of the chosen size. */
     .word {
-        font-size: 3rem;
-        padding: 15px 10px;
-        min-height: auto;
-        max-width: 100%;
-        word-break: break-word;
-        overflow-wrap: break-word;
-        hyphens: auto;
-        line-height: 1.3;
-        letter-spacing: 0.02em;
+        font-size: calc(var(--word-size, 3.5rem) * 0.8 * var(--fit, 1));
     }
-    
-    /* Hide desktop controls when reading on mobile */
-    .reader-container ~ .controls {
-        display: none !important;
+
+    .reader-buttons {
+        max-width: none;
     }
-    
+
+    .reader-buttons .btn-reader {
+        flex: 1;
+    }
+
     .progress-info {
-        padding: 12px 14px;
-        font-size: 0.9rem;
-        min-width: auto;
-        width: 100%;
-        max-width: 100%;
-        box-sizing: border-box;
-        margin-top: 10px;
-        border-radius: 10px;
-    }
-    
-    #current-location {
+        margin-top: 16px;
         font-size: 0.85rem;
-        margin-bottom: 6px;
-        font-weight: 600;
     }
-    
-    #progress-text {
-        font-size: 0.85rem;
-        color: #666;
-    }
-    
+
     .progress-bar-container {
         margin-top: 8px;
         height: 5px;
     }
-    
+
+    .chapter-text {
+        margin-top: 18px;
+        padding-top: 16px;
+    }
+
+    .verse {
+        padding: 9px 8px;
+    }
+
     .attribution {
         font-size: 0.75rem;
         margin-top: 20px;
         padding: 12px;
         text-align: center;
-    }
-    
-    /* Hide header stats when reading on mobile to save space */
-    .reader-container.active ~ header .stats-bar {
-        display: none !important;
-    }
-    
-    /* Better spacing for header when reading */
-    .reader-container.active ~ header {
-        margin-bottom: 10px;
-    }
-    
-    /* Optimize word display for different font sizes on mobile */
-    .word[style*="font-size: 3.5rem"] {
-        font-size: 2.8rem !important;
-    }
-    
-    .word[style*="font-size: 4rem"] {
-        font-size: 3.2rem !important;
-    }
-    
-    .word[style*="font-size: 4.5rem"] {
-        font-size: 3.6rem !important;
-    }
-    
-    .word[style*="font-size: 5rem"] {
-        font-size: 4rem !important;
     }
 }
 
@@ -1031,27 +1138,5 @@ body.dark-mode .btn-secondary:hover {
 @media (max-width: 480px) {
     header h1 {
         font-size: 1.5rem;
-    }
-    
-    .word {
-        font-size: 2.5rem;
-        padding: 12px 8px;
-    }
-    
-    .word-display {
-        min-height: 120px;
-    }
-    
-    .controls {
-        padding: 12px;
-    }
-    
-    .reader-container {
-        padding: 12px 8px;
-    }
-    
-    .mobile-controls-top {
-        padding: 0 3px 12px 3px;
-        margin-bottom: 8px;
     }
 }
