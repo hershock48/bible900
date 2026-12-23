@@ -1,10 +1,36 @@
 // RSVP Speed Reader Application
+
+// A browser with storage switched off (blocked cookies, some private modes)
+// throws on every localStorage call. One uncaught throw in the constructor
+// used to stop the whole reader with "Error initializing app". With storage
+// off the reader still works; it just forgets the reader's place and stats.
+const store = {
+    get(key) {
+        try { return localStorage.getItem(key); } catch (e) { return null; }
+    },
+    set(key, value) {
+        try { localStorage.setItem(key, value); } catch (e) { /* nothing to save to */ }
+    },
+    remove(key) {
+        try { localStorage.removeItem(key); } catch (e) { /* nothing to remove */ }
+    }
+};
+
+// Which language each version belongs to. A saved place records its version,
+// and the version list only holds the versions of the language now showing.
+const VERSION_LANGUAGE = {
+    KJV: 'en', ASV: 'en', WEB: 'en', ESV: 'en',
+    CUV: 'zh', ALMEIDA: 'pt', SYNODAL: 'ru', RCCV: 'ro', BKR: 'cs'
+};
+
 class BibleSpeedReader {
     constructor() {
         this.currentWords = [];
         this.currentIndex = 0;
         this.isPlaying = false;
         this.timeoutId = null;
+        this.advanceId = null; // the wait between one chapter and the next
+        this.verseStarts = {}; // verse number -> index of its first word
         this.currentSpeed = 300;
         this.currentBook = null;
         this.currentChapter = null;
@@ -40,7 +66,7 @@ class BibleSpeedReader {
     setMobileDefaults() {
         if (window.innerWidth <= 768) {
             // On mobile, default to small if no preference saved
-            const savedFontSize = localStorage.getItem('bibleReader_fontSize');
+            const savedFontSize = store.get('bibleReader_fontSize');
             if (!savedFontSize && this.fontSizeSelect) {
                 this.fontSizeSelect.value = '3.5';
                 this.onFontSizeChange();
@@ -49,7 +75,7 @@ class BibleSpeedReader {
     }
     
     loadDarkMode() {
-        const isDark = localStorage.getItem('bibleReader_darkMode') === 'true';
+        const isDark = store.get('bibleReader_darkMode') === 'true';
         if (isDark) {
             document.body.classList.add('dark-mode');
             if (this.darkModeToggle) {
@@ -63,7 +89,7 @@ class BibleSpeedReader {
         const isMobile = window.innerWidth <= 768;
         
         // Load font size preference, or default to small on mobile
-        const savedFontSize = localStorage.getItem('bibleReader_fontSize');
+        const savedFontSize = store.get('bibleReader_fontSize');
         if (savedFontSize && this.fontSizeSelect) {
             this.fontSizeSelect.value = savedFontSize;
         } else if (isMobile && this.fontSizeSelect) {
@@ -135,7 +161,7 @@ class BibleSpeedReader {
     toggleDarkMode() {
         document.body.classList.toggle('dark-mode');
         const isDark = document.body.classList.contains('dark-mode');
-        localStorage.setItem('bibleReader_darkMode', isDark);
+        store.set('bibleReader_darkMode', isDark);
         
         // Update button icon
         if (this.darkModeToggle) {
@@ -385,6 +411,20 @@ class BibleSpeedReader {
         if (this.searchBtn) {
             this.searchBtn.addEventListener('click', () => this.performSearch());
         }
+        if (this.searchResults) {
+            // One listener for every result. Each result used to carry an
+            // inline onclick that called window.bibleReader, which is never
+            // set (the instance is a top-level `let`), so a click did nothing.
+            const open = (e) => {
+                const item = e.target.closest('.search-result-item');
+                if (!item) return;
+                if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                this.jumpToVerse(item.dataset.book, item.dataset.chapter, item.dataset.verse);
+            };
+            this.searchResults.addEventListener('click', open);
+            this.searchResults.addEventListener('keydown', open);
+        }
         if (this.readingPlanSelect) {
             this.readingPlanSelect.addEventListener('change', () => this.onReadingPlanChange());
         }
@@ -396,7 +436,7 @@ class BibleSpeedReader {
             this.wordDisplay.style.fontSize = fontSize;
         }
         // Save preference
-        localStorage.setItem('bibleReader_fontSize', this.fontSizeSelect.value);
+        store.set('bibleReader_fontSize', this.fontSizeSelect.value);
     }
     
     // Keyboard shortcuts
@@ -406,27 +446,35 @@ class BibleSpeedReader {
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') {
                 return;
             }
-            
+
+            // The reader is open while a chapter is loaded, playing or paused.
+            const readerOpen = this.isPlaying || this.currentWords.length > 0;
+
             switch(e.key) {
                 case ' ': // Spacebar - Pause/Resume
+                    if (!readerOpen) return;
                     e.preventDefault();
-                    if (this.isPlaying || (this.currentWords.length > 0 && !this.isPlaying)) {
-                        this.pauseReading();
-                    }
+                    this.pauseReading();
                     break;
+                // The arrows change speed only while the reader is open. With
+                // it closed they belong to the page, so it scrolls as usual.
                 case 'ArrowUp': // Increase speed
+                    if (!readerOpen) return;
                     e.preventDefault();
                     this.adjustSpeed(100);
                     break;
                 case 'ArrowDown': // Decrease speed
+                    if (!readerOpen) return;
                     e.preventDefault();
                     this.adjustSpeed(-100);
                     break;
-                case 'ArrowLeft': // Decrease speed by 50
+                case 'ArrowLeft': // Decrease speed
+                    if (!readerOpen) return;
                     e.preventDefault();
                     this.adjustSpeed(-50);
                     break;
-                case 'ArrowRight': // Increase speed by 50
+                case 'ArrowRight': // Increase speed
+                    if (!readerOpen) return;
                     e.preventDefault();
                     this.adjustSpeed(50);
                     break;
@@ -595,22 +643,11 @@ class BibleSpeedReader {
         const chapter = this.bibleData[bookName][chapterNum];
         console.log('Chapter data:', Object.keys(chapter).length, 'verses');
         
-        // Combine all verses into one text
-        let fullText = '';
-        Object.keys(chapter).sort((a, b) => parseInt(a) - parseInt(b)).forEach(verseNum => {
-            const verseText = chapter[verseNum];
-            if (verseText && typeof verseText === 'string') {
-                // Clean up newlines and extra whitespace
-                fullText += verseText.replace(/\n/g, ' ').trim() + ' ';
-            }
-        });
-        
-        console.log('Full text length:', fullText.length);
-        
-        // Split into words, clean up, and filter empty strings
+        // Split a verse into words, clean up, and filter empty strings
         // For non-ASCII languages (Chinese, Russian, etc.), preserve all characters
         // For ASCII languages, clean punctuation but preserve apostrophes and hyphens
-        this.currentWords = fullText
+        const wordsOf = verseText => verseText
+            .replace(/\n/g, ' ')
             .trim()
             .split(/\s+/)
             .filter(word => word.length > 0)
@@ -626,7 +663,19 @@ class BibleSpeedReader {
                 }
             })
             .filter(word => word.length > 0); // Filter out any empty strings after cleaning
-        
+
+        // The chapter is built verse by verse so each verse's first word is
+        // known. jumpToVerse() starts a search result on that word.
+        this.currentWords = [];
+        this.verseStarts = {};
+        Object.keys(chapter).sort((a, b) => parseInt(a) - parseInt(b)).forEach(verseNum => {
+            const verseText = chapter[verseNum];
+            if (verseText && typeof verseText === 'string') {
+                this.verseStarts[verseNum] = this.currentWords.length;
+                this.currentWords.push(...wordsOf(verseText));
+            }
+        });
+
         console.log('Total words:', this.currentWords.length);
         
         if (this.currentWords.length === 0) {
@@ -666,16 +715,35 @@ class BibleSpeedReader {
             return;
         }
         
-        // If resuming, make sure we don't go past the end
+        // A saved place at the end of a chapter means they stopped on
+        // "Chapter Complete". Open the next chapter; this used to start the
+        // finished one over from its first word.
         if (resumeFromSaved && this.currentIndex >= this.currentWords.length) {
             this.currentIndex = 0;
+            const next = this.getNextChapter();
+            if (next) {
+                const bookChanged = next.book !== this.currentBook;
+                this.currentBook = next.book;
+                this.currentChapter = next.chapter;
+                this.bookSelect.value = next.book;
+                if (bookChanged) {
+                    this.onBookChange();
+                }
+                this.chapterSelect.value = next.chapter;
+                if (!this.prepareText()) {
+                    return;
+                }
+            }
         }
-        
+
         this.currentSpeed = parseInt(this.speedSelect.value);
         this.isPlaying = true;
-        
-        // Reset chapter tracking
-        this.wordsCountedThisChapter = 0;
+
+        // Reset chapter tracking. Words before the starting point are not
+        // new, and updateStatistics() only counts one new word at a time, so
+        // starting this at 0 on a resumed chapter counted nothing until the
+        // next chapter began.
+        this.wordsCountedThisChapter = this.currentIndex;
         this.chapterCounted = false;
         
         // Start tracking time
@@ -878,8 +946,10 @@ class BibleSpeedReader {
             this.readerContainer.style.opacity = '0.7';
             
             // Small pause before next chapter (500ms transition)
-            setTimeout(() => {
-                if (this.isPlaying) {
+            this.advanceId = setTimeout(() => {
+                this.advanceId = null;
+                // timeoutId is set when Resume already started the words.
+                if (this.isPlaying && !this.timeoutId) {
                     this.readerContainer.style.transition = 'opacity 0.5s ease';
                     this.readerContainer.style.opacity = '1';
                     this.displayNextWord();
@@ -930,6 +1000,14 @@ class BibleSpeedReader {
         
         // Check if current chapter is finished
         if (this.currentIndex >= this.currentWords.length) {
+            // No word is waiting any more. If the move to the next chapter is
+            // already on its way (Pause then Resume during "Chapter
+            // Complete"), leave it alone: a second one skipped a chapter and
+            // ran two word loops at once.
+            this.timeoutId = null;
+            if (this.advanceId) {
+                return;
+            }
             // Final update statistics. updateStatistics() counts the chapter
             // and sets chapterCounted itself. This block used to set the flag
             // first, so the count was skipped and "chapters completed" stayed
@@ -940,8 +1018,13 @@ class BibleSpeedReader {
             this.celebrateChapterCompletion();
             
             // Chapter finished - automatically continue to next chapter
+            // The wait is kept in advanceId so Stop can cancel it. Without
+            // that, pressing Stop during "Chapter Complete" let this fire
+            // on a closed reader and announce "Reading complete! You have
+            // finished all available chapters."
             console.log('Chapter finished, continuing to next chapter...');
-            setTimeout(() => {
+            this.advanceId = setTimeout(() => {
+                this.advanceId = null;
                 this.continueToNextChapter();
             }, 1500); // Give time for celebration
             return;
@@ -1064,12 +1147,25 @@ class BibleSpeedReader {
             this.timeoutId = null;
         }
         
+        if (this.advanceId) {
+            clearTimeout(this.advanceId);
+            this.advanceId = null;
+        }
+
         // Update statistics before stopping
         this.updateStatistics();
-        
+
+        // Count the time since the last pause or chapter end. Stop used to
+        // drop it, so a reader who stopped mid-chapter saw no time added.
+        if (this.isPlaying && this.stats.sessionStartTime) {
+            this.stats.totalTimeSpent += (Date.now() - this.stats.sessionStartTime) / 1000;
+        }
+        this.stats.sessionStartTime = null;
+        this.saveStatistics();
+
         // Save position before stopping
         this.saveLastPosition();
-        
+
         this.isPlaying = false;
         this.currentIndex = 0;
         this.currentWords = [];
@@ -1127,7 +1223,7 @@ class BibleSpeedReader {
         if (this.continueReadingBtn) {
             this.continueReadingBtn.disabled = false;
             // Check if we should show it
-            const saved = localStorage.getItem('bibleReader_lastPosition');
+            const saved = store.get('bibleReader_lastPosition');
             if (saved) {
                 try {
                     const lastPosition = JSON.parse(saved);
@@ -1213,7 +1309,7 @@ class BibleSpeedReader {
                 speed: this.currentSpeed,
                 timestamp: Date.now()
             };
-            localStorage.setItem('bibleReader_lastPosition', JSON.stringify(lastPosition));
+            store.set('bibleReader_lastPosition', JSON.stringify(lastPosition));
         }
     }
     
@@ -1233,19 +1329,19 @@ class BibleSpeedReader {
         const book = Object.keys(this.bibleData).find(name => squash(name) === wanted);
 
         if (!book || !this.bibleData[book][position.chapter]) {
-            localStorage.removeItem('bibleReader_lastPosition');
+            store.remove('bibleReader_lastPosition');
             return null;
         }
 
         const moved = { ...position, book, wordIndex: 0, version: this.currentVersion };
-        localStorage.setItem('bibleReader_lastPosition', JSON.stringify(moved));
+        store.set('bibleReader_lastPosition', JSON.stringify(moved));
         return moved;
     }
 
     // Load last reading position
     loadLastPosition() {
         try {
-            const saved = localStorage.getItem('bibleReader_lastPosition');
+            const saved = store.get('bibleReader_lastPosition');
             if (saved) {
                 let lastPosition = JSON.parse(saved);
                 if (lastPosition.version === 'NABRE') {
@@ -1280,13 +1376,25 @@ class BibleSpeedReader {
         }
         
         try {
-            const saved = localStorage.getItem('bibleReader_lastPosition');
+            const saved = store.get('bibleReader_lastPosition');
             if (saved) {
                 const lastPosition = JSON.parse(saved);
                 // A saved position belongs to the version it was read in.
                 // Versions differ in word counts, so the same word index
                 // lands somewhere else in another version. If the saved
                 // version is in the list, resume in it.
+                // The list only holds the versions of the language showing,
+                // and the page always opens in English. So switch language
+                // first. Without this a Czech reader's place opened in the
+                // KJV at the same word number, and a Portuguese reader got
+                // "Book not found" because that Bible's book names differ.
+                const savedLanguage = VERSION_LANGUAGE[lastPosition.version];
+                if (savedLanguage && this.languageSelect && this.languageSelect.value !== savedLanguage) {
+                    this.languageSelect.value = savedLanguage;
+                    this.updateVersionOptions(savedLanguage);
+                    this.loadBibleVersion();
+                    this.populateBooks();
+                }
                 if (lastPosition.version && this.versionSelect && this.versionSelect.value !== lastPosition.version) {
                     const savedOption = Array.from(this.versionSelect.options)
                         .find(option => option.value === lastPosition.version && !option.disabled);
@@ -1322,7 +1430,7 @@ class BibleSpeedReader {
     // Load statistics from localStorage
     loadStatistics() {
         try {
-            const saved = localStorage.getItem('bibleReader_stats');
+            const saved = store.get('bibleReader_stats');
             if (saved) {
                 this.stats = { ...this.stats, ...JSON.parse(saved) };
             }
@@ -1335,7 +1443,7 @@ class BibleSpeedReader {
     // Save statistics to localStorage
     saveStatistics() {
         try {
-            localStorage.setItem('bibleReader_stats', JSON.stringify(this.stats));
+            store.set('bibleReader_stats', JSON.stringify(this.stats));
         } catch (e) {
             console.error('Error saving statistics:', e);
         }
@@ -1480,11 +1588,13 @@ class BibleSpeedReader {
                 new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'),
                 '<mark style="background: #ffeb3b; padding: 2px 4px;">$1</mark>'
             );
+            // The click is handled by one listener on the results box (see
+            // attachEventListeners), which reads the data attributes.
             html += `
-                <div class="search-result-item" style="padding: 10px; border-bottom: 1px solid #f0f0f0; cursor: pointer; transition: background 0.2s;" 
-                     onmouseover="this.style.background='#f5f5f5'" 
+                <div class="search-result-item" role="button" tabindex="0" style="padding: 10px; border-bottom: 1px solid #f0f0f0; cursor: pointer; transition: background 0.2s;"
+                     onmouseover="this.style.background='#f5f5f5'"
                      onmouseout="this.style.background='white'"
-                     onclick="window.bibleReader?.jumpToVerse('${result.book}', '${result.chapter}', '${result.verse}')">
+                     data-book="${result.book}" data-chapter="${result.chapter}" data-verse="${result.verse}">
                     <strong style="color: #667eea;">${result.book} ${result.chapter}:${result.verse}</strong>
                     <div style="margin-top: 5px; color: #333; font-size: 0.9rem;">${highlightedText}</div>
                 </div>
@@ -1515,44 +1625,33 @@ class BibleSpeedReader {
             this.stopReading();
         }
         
-        // Set book and chapter
-        if (this.bookSelect) {
-            this.bookSelect.value = book;
-            this.onBookChange();
+        // The reader may be open and paused, which isPlaying does not show.
+        if (this.currentWords.length > 0) {
+            this.stopReading();
         }
-        
-        // Wait for chapters to load, then set chapter
-        setTimeout(() => {
-            if (this.chapterSelect) {
-                this.chapterSelect.value = chapter;
-                this.onChapterChange();
-                
-                // Start reading from this verse
-                setTimeout(() => {
-                    this.startReading();
-                    // Find the verse index and start from there
-                    if (this.prepareText()) {
-                        // Find verse in words array
-                        const verseText = this.bibleData[book][chapter][verse];
-                        if (verseText) {
-                            const words = verseText.split(/\s+/);
-                            // Try to find starting position (approximate)
-                            let foundIndex = -1;
-                            for (let i = 0; i < this.currentWords.length; i++) {
-                                if (this.currentWords[i].toLowerCase().includes(words[0].toLowerCase().replace(/[.,;:!?]/g, ''))) {
-                                    foundIndex = i;
-                                    break;
-                                }
-                            }
-                            if (foundIndex >= 0) {
-                                this.currentIndex = foundIndex;
-                            }
-                        }
-                    }
-                }, 100);
-            }
-        }, 100);
-        
+
+        // Set book and chapter
+        this.bookSelect.value = book;
+        this.onBookChange();
+        this.chapterSelect.value = chapter;
+        this.onChapterChange();
+
+        // Start on the first word of the verse. prepareText() records where
+        // each verse begins. This used to look for the first word in the
+        // chapter that contained the verse's first word, so John 3:16
+        // ("For God so loved") opened at "for" in verse 2.
+        this.currentBook = book;
+        this.currentChapter = chapter;
+        if (!this.prepareText()) {
+            this.currentBook = null;
+            this.currentChapter = null;
+            this.currentWords = [];
+            return;
+        }
+        this.currentIndex = this.verseStarts[verse] || 0;
+        // startReading(true) keeps the book, chapter and word set above.
+        this.startReading(true);
+
         // Hide search results
         if (this.searchResults) {
             this.searchResults.style.display = 'none';
@@ -1591,82 +1690,45 @@ class BibleSpeedReader {
         }
     }
     
-    getTodayReading(plan) {
-        const today = new Date();
-        const startOfYear = new Date(today.getFullYear(), 0, 1);
-        const dayOfYear = Math.floor((today - startOfYear) / (1000 * 60 * 60 * 24)) + 1;
-        
+    // Each plan answers with the chapter today's reading starts on. The reader
+    // then rolls from chapter to chapter by itself, as it always does.
+    // `today` can be passed in so the dates can be tested.
+    getTodayReading(plan, today = new Date()) {
+        // Whole days counted in UTC from the date's own year, month and day.
+        // Subtracting local midnights was an hour short in summer time, which
+        // put the first hour of each summer day on the day before.
+        const year = today.getFullYear();
+        const dayOfYear = Math.round((Date.UTC(year, today.getMonth(), today.getDate()) - Date.UTC(year, 0, 1)) / 86400000) + 1;
+        const daysInYear = new Date(year, 1, 29).getMonth() === 1 ? 366 : 365;
+        const daysInMonth = new Date(year, today.getMonth() + 1, 0).getDate();
+
+        // The books of a plan laid end to end, one entry per chapter.
+        const chaptersOf = books => books.flatMap(book =>
+            Object.keys(this.bibleData[book] || {})
+                .sort((a, b) => parseInt(a) - parseInt(b))
+                .map(chapter => ({ book, chapter })));
+
+        // Day `day` of `days` (counting from 0) starts this far through.
+        const startOf = (chapters, day, days) =>
+            chapters[Math.min(chapters.length - 1, Math.floor((day * chapters.length) / days))] || null;
+
+        // Books are picked by their place in the 66, since their names are
+        // translated in some versions ("Salmos" for Psalms in Portuguese).
         if (plan === 'bible-in-year') {
-            // Bible in a year: ~3-4 chapters per day
-            // Simplified: distribute 1189 chapters over 365 days
-            const chaptersPerDay = 1189 / 365;
-            const targetChapter = Math.floor(dayOfYear * chaptersPerDay);
-            
-            // Find which book/chapter this corresponds to
-            let chapterCount = 0;
-            for (const book of this.allBooks) {
-                if (!this.bibleData[book]) continue;
-                const chapters = Object.keys(this.bibleData[book]);
-                if (chapterCount + chapters.length >= targetChapter) {
-                    const chapterIndex = targetChapter - chapterCount;
-                    if (chapterIndex > 0 && chapterIndex <= chapters.length) {
-                        return {
-                            book: book,
-                            chapter: chapters[chapterIndex - 1]
-                        };
-                    }
-                }
-                chapterCount += chapters.length;
-            }
+            // 1 January opens Genesis 1. It used to open Genesis 3.
+            return startOf(chaptersOf(this.allBooks), dayOfYear - 1, daysInYear);
         } else if (plan === 'nt-in-30') {
-            // New Testament in 30 days
-            const ntBooks = this.allBooks.slice(39); // Matthew onwards (0-indexed, so 39 = 40th book)
-            const totalNTChapters = ntBooks.reduce((sum, book) => {
-                return sum + (this.bibleData[book] ? Object.keys(this.bibleData[book]).length : 0);
-            }, 0);
-            const chaptersPerDay = totalNTChapters / 30;
-            const targetChapter = Math.floor(dayOfYear % 30 * chaptersPerDay);
-            
-            let chapterCount = 0;
-            for (const book of ntBooks) {
-                if (!this.bibleData[book]) continue;
-                const chapters = Object.keys(this.bibleData[book]);
-                if (chapterCount + chapters.length >= targetChapter) {
-                    const chapterIndex = targetChapter - chapterCount;
-                    if (chapterIndex > 0 && chapterIndex <= chapters.length) {
-                        return {
-                            book: book,
-                            chapter: chapters[chapterIndex - 1]
-                        };
-                    }
-                }
-                chapterCount += chapters.length;
-            }
+            // Matthew onwards, in a 30-day cycle that restarts through the
+            // year. Every 30th day used to do nothing at all.
+            return startOf(chaptersOf(this.allBooks.slice(39)), (dayOfYear - 1) % 30, 30);
         } else if (plan === 'psalms-proverbs-month') {
-            // Psalms (150 chapters) + Proverbs (31 chapters) = 181 chapters in 30 days
-            const dayOfMonth = today.getDate();
-            if (dayOfMonth <= 30) {
-                if (dayOfMonth <= 150 && this.bibleData['Psalms']) {
-                    const psalmsChapters = Object.keys(this.bibleData['Psalms']).sort((a, b) => parseInt(a) - parseInt(b));
-                    if (psalmsChapters[dayOfMonth - 1]) {
-                        return {
-                            book: 'Psalms',
-                            chapter: psalmsChapters[dayOfMonth - 1]
-                        };
-                    }
-                } else if (this.bibleData['Proverbs']) {
-                    const proverbsChapters = Object.keys(this.bibleData['Proverbs']).sort((a, b) => parseInt(a) - parseInt(b));
-                    const proverbsDay = dayOfMonth - 150;
-                    if (proverbsDay > 0 && proverbsDay <= proverbsChapters.length) {
-                        return {
-                            book: 'Proverbs',
-                            chapter: proverbsChapters[proverbsDay - 1]
-                        };
-                    }
-                }
-            }
+            // 150 psalms then 31 chapters of Proverbs, spread over this
+            // month's days. It used to open the psalm with today's date as
+            // its number, so it never reached Proverbs and did nothing on
+            // the 31st.
+            return startOf(chaptersOf(this.allBooks.slice(18, 20)), today.getDate() - 1, daysInMonth);
         }
-        
+
         return null;
     }
 }

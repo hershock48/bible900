@@ -131,7 +131,9 @@ form.addEventListener('submit', async event => {
     event.preventDefault();
     const field = $('email');
     const email = field.value.trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    // The same test the sign-up route runs, so an address it would refuse is
+    // caught here and named, and not reported as a failed send.
+    if (email.length > 254 || !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email)) {
         field.setAttribute('aria-invalid', 'true');
         say('That email address looks incomplete.');
         field.focus();
@@ -140,12 +142,17 @@ form.addEventListener('submit', async event => {
     field.removeAttribute('aria-invalid');
     $('go').disabled = true;
     say('Sending.');
+    // Give up after 15 seconds. AbortSignal.timeout is missing on phones from
+    // before 2022, where calling it threw and every sign-up failed unsent, so
+    // the timer is built by hand.
+    const giveUp = new AbortController();
+    const clock = setTimeout(() => giveUp.abort(), 15000);
     try {
         const reply = await fetch(form.action, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(Object.fromEntries(new FormData(form))),
-            signal: AbortSignal.timeout(15000),
+            signal: giveUp.signal,
         });
         const body = await reply.json();
         if (!reply.ok || body.ok !== true) throw new Error('not accepted');
@@ -155,6 +162,7 @@ form.addEventListener('submit', async event => {
     } catch {
         fallback(email);
     } finally {
+        clearTimeout(clock);
         $('go').disabled = false;
     }
 });
